@@ -1,11 +1,12 @@
 """Pay-as-you-go API usage: month-to-date spend or remaining credit, read with just an API key.
 
-Every endpoint is pre-set; paste the key (env:VAR works) and, optionally, a budget:
-- spend providers (OpenAI, Anthropic, DeepInfra…): "Monthly budget" turns month-to-date spend into a bar that
-  resets on the 1st (UTC);
-- balance providers (OpenRouter, DeepSeek, fal…): "Full balance" (what you top up to) turns the remaining
-  credit into a bar of how much of it you've used.
-Without a budget the numbers show as a line under the provider.
+Every endpoint is pre-set; paste the key (env:VAR works). The amount is always shown and recorded in
+history (daily spend, projected month end), with no budget needed. Optionally add a *soft* target:
+- spend providers (OpenAI, Anthropic, DeepInfra…): "Monthly budget" colors the month-to-date spend as a bar
+  that resets on the 1st (UTC);
+- balance providers (OpenRouter, DeepSeek, fal…): "Full balance" (what you top up to) shows how much of it
+  you've used as a bar.
+A budget only changes how SubUsage shows and warns; it never limits anything at the vendor.
 """
 from __future__ import annotations
 
@@ -15,27 +16,17 @@ from typing import Any, Optional
 
 from ..core import (Field, HttpError, NotConfigured, Provider, ProviderError, Snapshot, UsageWindow, fnum, http_json,
                     parse_time, pct_of, title_case)
-
-SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£", "CNY": "¥", "JPY": "¥"}
-
-
-def money(v: float, currency: str = "USD") -> str:
-    sym = SYMBOLS.get(currency.upper(), "")
-    return f"{sym}{v:,.2f}" if sym else f"{v:,.2f} {currency.upper()}"
-
-
-def month_bounds(now: Optional[dt.datetime] = None) -> tuple[dt.datetime, dt.datetime]:
-    now = now or dt.datetime.now(dt.timezone.utc)
-    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    nxt = (start + dt.timedelta(days=32)).replace(day=1)
-    return start, nxt
+from ..spend import SYMBOLS, money, month_bounds  # noqa: F401  (re-exported for providers and tests)
 
 
 def api_fields(key_help: str, kind: str = "spend", extra: tuple[Field, ...] = ()) -> tuple[Field, ...]:
-    budget = (Field("budget", "Monthly budget", "text", "Optional, e.g. 50. Shows this month's spend as a bar against it.")
+    budget = (Field("budget", "Monthly budget", "text",
+                    "Optional soft target, e.g. 50: colors this month's spend as a bar and warns at your thresholds. "
+                    "Spend is tracked either way; nothing is limited at the vendor.")
               if kind == "spend" else
               Field("budget", "Full balance", "text",
-                    "Optional: what you top up to, e.g. 25. Shows how much of it you've used as a bar."))
+                    "Optional: what you top up to, e.g. 25. Shows how much of it you've used as a bar; "
+                    "the balance is tracked either way."))
     return (Field("api_key", "API key", "secret", key_help),) + extra + (budget,)
 
 
@@ -67,24 +58,24 @@ class ApiProvider(Provider):
         return "Check it in Settings."
 
     def spend(self, snap: Snapshot, amount: float, currency: str = "", label: str = "Spend (mo)") -> Snapshot:
+        """Month-to-date spend. Always a row; the soft budget (if any) adds the percentage and colors."""
         currency = currency or self.currency
         start, end = month_bounds()
         b = self.budget()
-        if b:
-            snap.windows.append(UsageWindow(label, pct_of(amount, b), end.timestamp(), (end - start).total_seconds(),
-                                            f"{money(amount, currency)} of {money(b, currency)}"))
-        else:
-            snap.notes.append(f"Spent this month: {money(amount, currency)}")
+        detail = f"{money(amount, currency)} of {money(b, currency)}" if b else f"{money(amount, currency)} this month"
+        snap.windows.append(UsageWindow(label, pct_of(amount, b) if b else None, end.timestamp(),
+                                        (end - start).total_seconds(), detail,
+                                        amount=amount, currency=currency.upper(), kind="spend", limit=b))
         return snap
 
-    def balance(self, snap: Snapshot, amount: float, currency: str = "", label: str = "Credit used") -> Snapshot:
+    def balance(self, snap: Snapshot, amount: float, currency: str = "", label: str = "Credit") -> Snapshot:
+        """Prepaid credit left. Always a row; "Full balance" (if set) adds how much of it is used."""
         currency = currency or self.currency
         b = self.budget()
-        if b:
-            snap.windows.append(UsageWindow(label, pct_of(b - amount, b), None, None,
-                                            f"{money(max(0.0, amount), currency)} of {money(b, currency)} left"))
-        else:
-            snap.notes.append(f"Balance: {money(amount, currency)}")
+        detail = (f"{money(max(0.0, amount), currency)} of {money(b, currency)} left" if b
+                  else f"{money(amount, currency)} left")
+        snap.windows.append(UsageWindow(label, pct_of(b - amount, b) if b else None, None, None,
+                                        detail, amount=amount, currency=currency.upper(), kind="balance", limit=b))
         return snap
 
 

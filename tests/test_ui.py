@@ -353,6 +353,85 @@ class UiSmokeTests(HomeTestCase):
         finally:
             tray.available, tray.create = saved
 
+    def test_api_spend_rows_and_total(self):
+        from subusage import core, history, spend
+        from subusage.core import Snapshot
+        from subusage.ui import Widget
+        from .test_spend import balance_row, spend_row
+        cfg = core.load_config()
+        w = Widget([], cfg)
+        try:
+            w.providers = core.build_providers({"providers": [{"type": "openai_api", "name": "OpenAI API", "api_key": "k"},
+                                                              {"type": "anthropic_api", "name": "Anthropic API",
+                                                               "api_key": "k", "budget": "20"},
+                                                              {"type": "openrouter", "name": "OpenRouter", "api_key": "k"}]})
+            cfg["providers"] = [p.cfg for p in w.providers]
+            oa, an, orr = w.providers
+            now = time.time()
+            oa.snapshot = Snapshot(windows=[spend_row(12.0, now=now)], fetched_at=now)
+            an.snapshot = Snapshot(windows=[spend_row(18.0, limit=20.0, now=now)], fetched_at=now)
+            orr.snapshot = Snapshot(windows=[balance_row(6.0)], fetched_at=now)
+            # Two days of readings so there's a rate: OpenAI $2/day, Anthropic $1/day, OpenRouter $2/day down.
+            for days_ago, a, b, c in ((2, 8.0, 16.0, 10.0), (1, 10.0, 17.0, 8.0), (0, 12.0, 18.0, 6.0)):
+                t = now - days_ago * 86400
+                history.record(history.provider_key("openai_api", "OpenAI API"), Snapshot(windows=[spend_row(a, now=t)]), ts=t)
+                history.record(history.provider_key("anthropic_api", "Anthropic API"),
+                               Snapshot(windows=[spend_row(b, limit=20.0, now=t)]), ts=t)
+                history.record(history.provider_key("openrouter", "OpenRouter"), Snapshot(windows=[balance_row(c)]), ts=t)
+            self.assertTrue(w.show_api_total())                       # two spend providers → total row
+            totals = w.api_totals()
+            self.assertEqual(len(totals), 1)
+            since_first = spend.spent_since(history.money_series(history.provider_key("openrouter", "OpenRouter"),
+                                                                 "Credit", 0), "balance", spend.month_bounds()[0].timestamp())
+            self.assertAlmostEqual(totals[0].amount, 12 + 18 + since_first)  # balance provider counts history since the 1st
+            self.assertEqual([n for n, _a in totals[0].parts][:2], ["Anthropic API", "OpenAI API"])
+            self.assertIsNotNone(w.outlook(oa, oa.snapshot.windows[0], now))
+            self.assertTrue(w.outlook(an, an.snapshot.windows[0], now).at_risk)  # $18 of $20 with 1/day → over
+            for view in ("full", "condensed", "compact"):
+                w.cfg["view"] = view
+                w.render(force=True)
+                self.pump(w.root)
+                texts = " ".join(str(c.cget("text")) for c in w._all_widgets(w.body) if hasattr(c, "cget")
+                                 and "text" in c.keys())
+                self.assertIn("All APIs", texts)
+                if view == "full":
+                    self.assertIn("$12.00", texts)                    # budget-less spend shows the amount
+                    self.assertIn("by month end", texts)
+                    self.assertIn("over budget", texts)
+                    self.assertIn("$6.00 left", texts)
+            w.cfg["view"] = "full"
+            w.cfg["api_budget"] = 100
+            w.render(force=True)
+            self.pump(w.root)
+            self.assertAlmostEqual(w.api_totals()[0].used_pct, 34.0, delta=0.5)
+            w.tooltip.show(100, 100, oa, oa.snapshot.windows[0])
+            self.pump(w.root)
+            self.assertIsNotNone(w.tooltip.top)
+            w.tooltip.hide()
+            w.open_history(oa, "Spend (mo)")                          # money row → spend history
+            self.pump(w.root)
+            w.open_spend_history()                                    # all APIs
+            self.pump(w.root)
+            # Settings: the API spend page round-trips the overall budget and the total toggle.
+            w.open_settings()
+            d = w._settings
+            d.show("spend")
+            self.pump(w.root)
+            self.assertEqual(d.v_api_budget.get(), "100")
+            d.v_api_budget.delete(0, "end")
+            d.v_api_budget.insert(0, "$250")
+            d.v_api_total.set(False)
+            d.save()
+            self.pump(w.root)
+            saved = core.load_config()
+            self.assertEqual((saved["api_budget"], saved["api_total"]), (250.0, False))
+            self.assertFalse(w.show_api_total())
+            w.hide_api_total()
+            self.assertFalse(core.load_config()["api_total"])
+            self.assertEqual(spend.money(saved["api_budget"]), "$250.00")
+        finally:
+            w.quit()
+
     def test_demo_compact(self):
         from subusage.providers.command import demo_providers
         from subusage.ui import Widget

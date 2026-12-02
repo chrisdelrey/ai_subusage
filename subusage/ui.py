@@ -12,6 +12,7 @@ from typing import Any, Optional
 from . import APP
 from .core import (FETCH_HOOKS, IS_MAC, IS_WIN, Provider, instance_messages, start_instance_listener, Scheduler, Snapshot, UsageWindow, build_providers,
                    config_path, fmt_delta, log, log_path, open_path, save_config, set_startup, startup_enabled)
+from . import spend as spend_mod
 
 THEME = {
     "bg": "#16181d", "panel": "#1d2027", "fg": "#e8e9ec", "muted": "#8b909a", "track": "#2b2f38",
@@ -201,11 +202,16 @@ class Widget:
         for p in self.providers:
             if not p.configured or p.parked:
                 continue
-            wins = [w for w in visible_windows(p, self._snap(p)) if w.used_pct is not None]
+            allw = visible_windows(p, self._snap(p))
+            wins = [w for w in allw if w.used_pct is not None]
             if not wins:
+                cash = [w for w in allw if w.is_money]
+                if cash:
+                    lines.append(f"{p.name}: " + " · ".join(spend_mod.money_short(w.amount or 0, w.currency) for w in cash))
                 continue
             top = max(wins, key=lambda w: w.used_pct or 0)
-            risk = any((pr := self.projection(p, w, self._snap(p).fetched_at)) and pr.at_risk for w in wins)
+            risk = any(((pr := self.projection(p, w, self._snap(p).fetched_at)) and pr.at_risk)
+                       or ((ol := self.outlook(p, w, self._snap(p).fetched_at)) and ol.at_risk) for w in wins)
             lines.append(f"{p.name}: {top.used_pct:.0f}%{' ⚠' if risk else ''}")
             worst = top.used_pct if worst is None else max(worst, top.used_pct)
         from .tray import summary_tooltip
@@ -237,8 +243,8 @@ class Widget:
 
     def projection(self, p: Provider, w: UsageWindow, fetched_at: Optional[float]):
         """Cached per fetch; None when projections are off or there isn't enough data."""
-        if not self.cfg.get("projections", True) or w.used_pct is None:
-            return None
+        if not self.cfg.get("projections", True) or w.used_pct is None or w.is_money:
+            return None  # money rows get outlook() instead: dollars per day, not percent per hour
         k = (id(p), w.label, fetched_at, int(time.time() // 60))
         if k not in self._proj_cache:
             from . import history
@@ -250,6 +256,55 @@ class Widget:
                 self._proj_cache.clear()
             self._proj_cache[k] = history.project(w, samples)
         return self._proj_cache[k]
+
+    def money_samples(self, p: Provider, w: UsageWindow, fetched_at: Optional[float]) -> list:
+        """This money row's history since a week before the month started (cached per fetch and minute)."""
+        k = ("money", id(p), w.label, fetched_at, int(time.time() // 60))
+        if k not in self._proj_cache:
+            samples: list = []
+            if self.cfg.get("history", True) and not self.demo:
+                from . import history
+                since = spend_mod.month_bounds()[0].timestamp() - (spend_mod.RECENT_DAYS + 1) * 86400
+                samples = history.money_series(history.provider_key(p.type, p.name), w.label, since)
+            if len(self._proj_cache) > 500:
+                self._proj_cache.clear()
+            self._proj_cache[k] = samples
+        return self._proj_cache[k]
+
+    def outlook(self, p: Provider, w: UsageWindow, fetched_at: Optional[float]) -> Optional[spend_mod.Outlook]:
+        """Projected month end / runs-out for a money row; None when projections are off or data is thin."""
+        if not self.cfg.get("projections", True) or not w.is_money:
+            return None
+        k = ("outlook", id(p), w.label, fetched_at, int(time.time() // 60))
+        if k not in self._proj_cache:
+            self._proj_cache[k] = spend_mod.outlook(w, self.money_samples(p, w, fetched_at))
+        return self._proj_cache[k]
+
+    def api_budget(self) -> Optional[float]:
+        try:
+            b = float(self.cfg.get("api_budget") or 0)
+        except (TypeError, ValueError):
+            b = 0.0
+        return b if b > 0 else None
+
+    def money_rows(self) -> list[tuple[Provider, UsageWindow]]:
+        return [(p, w) for p in self.providers if p.configured and not p.parked
+                for w in visible_windows(p, self._snap(p)) if w.is_money]
+
+    def api_totals(self) -> list[spend_mod.Total]:
+        """Spend this month across API providers (per currency), for the "All APIs" row."""
+        rows = []
+        for p, w in self.money_rows():
+            fetched = self._snap(p).fetched_at
+            rows.append((p.name, w, self.money_samples(p, w, fetched), self.outlook(p, w, fetched)))
+        return spend_mod.month_total(rows, self.api_budget())
+
+    def show_api_total(self) -> bool:
+        """The total row earns its place with two or more contributors, or whenever an overall budget is set."""
+        if not self.cfg.get("api_total", True):
+            return False
+        n = len({id(p) for p, _w in self.money_rows()})
+        return n >= 2 or (n >= 1 and self.api_budget() is not None)
 
     # ----- window plumbing
     def _place(self) -> None:
@@ -294,10 +349,16 @@ class Widget:
         m = tk.Menu(self.root, tearoff=0)
         if ctx:
             p, label = ctx
-            if p in self.providers:
+            if p == "total":
+                m.add_command(label="API spend history…", command=self.open_spend_history)
+                m.add_command(label="Hide the All APIs row", command=self.hide_api_total)
+                m.add_separator()
+            elif p in self.providers:
                 if label:
                     m.add_command(label=f"Hide “{label}”", command=lambda: self.hide_window(p, label))
-                    m.add_command(label=f"History of “{label}”…", command=lambda: self.open_history(p, label))
+                    w = self._win(p, label)
+                    m.add_command(label="Spend history…" if w is not None and w.is_money else f"History of “{label}”…",
+                                  command=lambda: self.open_history(p, label))
                 if p.parked:
                     m.add_command(label=f"{p.name}: {p.park_reason}"[:90], state="disabled")
                     m.add_command(label="Try again now", command=self.scheduler.refresh_all)
@@ -381,8 +442,21 @@ class Widget:
         self.render(force=True)
 
     def open_history(self, p: Provider, label: str) -> None:
-        from .charts import HistoryWindow
-        HistoryWindow(self, p, label)
+        from .charts import HistoryWindow, SpendHistoryWindow
+        w = self._win(p, label)
+        if w is not None and w.is_money:
+            SpendHistoryWindow(self, p, label)
+        else:
+            HistoryWindow(self, p, label)
+
+    def open_spend_history(self) -> None:
+        from .charts import SpendHistoryWindow
+        SpendHistoryWindow(self, None, "")
+
+    def hide_api_total(self) -> None:
+        self.cfg["api_total"] = False
+        self._save()
+        self.render(force=True)
 
     # ----- simple settings toggles
     def _toggle_top(self) -> None:
@@ -538,7 +612,8 @@ class Widget:
     def _tightness(self, p: Provider) -> tuple:
         snap = self._snap(p)
         wins = visible_windows(p, snap)
-        risk = any((pr := self.projection(p, w, snap.fetched_at)) is not None and pr.at_risk for w in wins)
+        risk = any(((pr := self.projection(p, w, snap.fetched_at)) is not None and pr.at_risk)
+                   or ((ol := self.outlook(p, w, snap.fetched_at)) is not None and ol.at_risk) for w in wins)
         return (not risk, -max((w.used_pct or 0) for w in wins) if wins else 0)
 
     def _visible(self) -> list[Provider]:
@@ -556,6 +631,8 @@ class Widget:
         view, expired = view_of(self.cfg), self.cfg.get("expired_display", "hide")
         parts: list[Any] = [view, self.width, expired, bool(self.update_info and self.update_info.available),
                             self.tray is not None, self.paused]
+        if self.show_api_total():
+            parts.append(("total", tuple((t.currency, t.limit, len(t.parts)) for t in self.api_totals())))
         for p in visible:
             snap = self._snap(p)
             wins = visible_windows(p, snap)
@@ -564,19 +641,20 @@ class Widget:
                 continue
             mode = "compact" if (p.cfg.get("collapsed") or view == "compact") else view
             if mode == "full":
-                rows = tuple((w.label, bool(w.detail and w.resets_at),
-                              bool((pr := self.projection(p, w, snap.fetched_at)) and pr.at_risk)) for w in wins)
+                rows = tuple((w.label, bool(w.detail and (w.resets_at or w.is_money)), w.is_money, w.used_pct is None,
+                              bool((pr := self.projection(p, w, snap.fetched_at)) and pr.at_risk)
+                              or bool((ol := self.outlook(p, w, snap.fetched_at)) and ol.at_risk)) for w in wins)
             elif mode == "condensed":
-                rows = tuple(w.label for w in wins)
+                rows = tuple((w.label, w.is_money, w.used_pct is None) for w in wins)
             else:
-                rows = tuple(w.label for w in wins[:3] if w.used_pct is not None)
+                rows = tuple((w.label, w.is_money) for w in wins[:3] if w.used_pct is not None or w.is_money)
             parts.append((id(p), mode, bool(p.cfg.get("collapsed")), snap.plan, rows, len(snap.notes),
                           bool(snap.error)))
         return tuple(parts)
 
     def _values(self) -> tuple:
         return (int(time.time() // 30),) + tuple(
-            (id(p), p.busy, s.fetched_at, s.error, tuple((w.label, w.used_pct, w.resets_at) for w in s.windows))
+            (id(p), p.busy, s.fetched_at, s.error, tuple((w.label, w.used_pct, w.resets_at, w.amount) for w in s.windows))
             for p in self.providers for s in (self._snap(p),))
 
     def render(self, force: bool = False) -> None:
@@ -609,6 +687,13 @@ class Widget:
                         "at your Claude Code, Codex, Copilot… login.", THEME["muted"], 9).pack(anchor="w")
         expired = self.cfg.get("expired_display", "hide")
         draw = {"full": self._render_full, "condensed": self._render_condensed, "compact": self._render_compact}[view]
+        if self.show_api_total():
+            self._render_total(view)
+            if visible:
+                if view == "full":
+                    tk.Frame(self.body, bg=THEME["track"], height=1).pack(fill="x", pady=(8, 8))
+                else:
+                    tk.Frame(self.body, bg=THEME["bg"], height=4 if view == "compact" else 7).pack(fill="x")
         for i, p in enumerate(visible):
             if i:
                 if view == "full":
@@ -723,6 +808,9 @@ class Widget:
         self._updaters.append(lambda: self._set(status, text=self._status_text(p, self._snap(p))))
         bar_w = self.width - 24
         for w in visible_windows(p, snap):
+            if w.is_money:
+                self._money_row_full(p, w, bar_w)
+                continue
             group = tk.Frame(self.body, bg=THEME["bg"])
             group._ctx = (p, w.label)  # type: ignore[attr-defined]
             group.pack(fill="x")
@@ -782,6 +870,146 @@ class Widget:
             self.tooltip.bind(self._all_widgets(group), p, w.label)
         self._notes_and_error(p, snap, bar_w)
 
+    def _money_row_full(self, p: Provider, w: UsageWindow, bar_w: int) -> None:
+        """A spend or balance row. With a soft budget: a colored bar and %. Without: the amount itself.
+        Either way a line underneath says where it's heading (projected month end, or how long credit lasts)."""
+        group = tk.Frame(self.body, bg=THEME["bg"])
+        group._ctx = (p, w.label)  # type: ignore[attr-defined]
+        group.pack(fill="x")
+        line = tk.Frame(group, bg=THEME["bg"])
+        line.pack(fill="x", pady=(5, 0))
+        self._label(line, w.label, THEME["muted"], 9).pack(side="left")
+        right = self._label(line, "", THEME["muted"], 9)
+        right.pack(side="right")
+        pct = self._label(line, "", THEME["fg"], 9, True)
+        pct.pack(side="right")
+        has_bar = w.used_pct is not None
+        c = fill = pace = None
+        if has_bar:
+            c = tk.Canvas(group, width=bar_w, height=6, bg=THEME["bg"], highlightthickness=0)
+            c.pack(anchor="w", pady=(2, 0))
+            c.create_rectangle(0, 0, bar_w, 6, fill=THEME["track"], width=0)
+            fill = c.create_rectangle(0, 0, 0, 6, fill=THEME["ok"], width=0)
+            pace = c.create_rectangle(0, 0, 0, 6, fill=THEME["pace"], width=0, state="hidden")
+        detail = self._label(group, "", THEME["muted"], 8, wraplength=bar_w)
+        detail.pack(anchor="w")
+
+        def update(label=w.label, right=right, pct=pct, c=c, fill=fill, pace=pace, detail=detail):
+            win = self._win(p, label)
+            if win is None or not win.is_money:
+                return
+            now = time.time()
+            amount, cur = win.amount or 0.0, win.currency
+            ol = self.outlook(p, win, self._snap(p).fetched_at)
+            risk = bool(ol and ol.at_risk)
+            if win.resets_at:
+                left = win.resets_at - now
+                self._set(right, text=f"  ↻ {fmt_delta(left)}" if left > 60 else "  resetting")
+            else:
+                self._set(right, text="")
+            if win.used_pct is not None and win.limit:
+                raw = amount / win.limit * 100 if win.kind == "spend" else (win.limit - amount) / win.limit * 100
+                color = self._color(win.used_pct)
+                self._set(pct, text=f"{max(0.0, raw):.0f}%", fg=color)
+                if c is not None:
+                    c.coords(fill, 0, 0, bar_w * max(0.0, min(1.0, win.used_pct / 100)), 6)
+                    c.itemconfigure(fill, fill=color)
+                    elapsed = 1 - (win.resets_at - now) / win.length_s if win.resets_at and win.length_s else -1
+                    if 0 < elapsed < 1:
+                        x = int(bar_w * elapsed)
+                        c.coords(pace, x - 1, 0, x + 1, 6)
+                        c.itemconfigure(pace, state="normal")
+                    else:
+                        c.itemconfigure(pace, state="hidden")
+                text = win.detail or (f"{spend_mod.money(amount, cur)} of {spend_mod.money(win.limit, cur)}"
+                                      + (" left" if win.kind == "balance" else ""))
+            else:
+                self._set(pct, text=spend_mod.money(amount, cur) + (" left" if win.kind == "balance" else ""),
+                          fg=THEME["warn"] if risk else THEME["fg"])
+                text = ""
+            if ol:
+                text = (text + " · " if text else "") + ol.summary(cur, now)
+            elif not text:
+                text = win.detail
+            self._set(detail, text=("⚠ " if risk else "") + text, fg=THEME["warn"] if risk else THEME["muted"])
+        self._updaters.append(update)
+        self.tooltip.bind(self._all_widgets(group), p, w.label)
+
+    def _render_total(self, view: str) -> None:
+        """The "All APIs" row: spend this month across API providers, with an optional overall soft budget."""
+        bar_w = self.width - 24
+        size = 10 if view != "condensed" else 9
+        row = tk.Frame(self.body, bg=THEME["bg"])
+        row._ctx = ("total", None)  # type: ignore[attr-defined]
+        row.pack(fill="x")
+        dot = tk.Canvas(row, width=8, height=8, bg=THEME["bg"], highlightthickness=0)
+        dot.create_oval(0, 0, 8, 8, fill=THEME["primary"], width=0)
+        dot.pack(side="left", padx=(0, 6))
+        self._label(row, "All APIs", THEME["fg"], size, True).pack(side="left")
+        if view != "compact":
+            self._label(row, "  this month", THEME["muted"], size - 1).pack(side="left")
+        row.bind("<Double-Button-1>", lambda _e: self.open_spend_history())
+        head_amt = self._label(row, "", THEME["fg"], size, True)
+        head_amt.pack(side="right")
+        has_bar = view == "full" and self.api_budget() is not None
+        c = fill = pace = pct = detail = None
+        if view == "full":
+            line = tk.Frame(self.body, bg=THEME["bg"])
+            line._ctx = ("total", None)  # type: ignore[attr-defined]
+            line.pack(fill="x", pady=(5, 0))
+            self._label(line, "Spend (mo)", THEME["muted"], 9).pack(side="left")
+            pct = self._label(line, "", THEME["fg"], 9, True)
+            pct.pack(side="right")
+            if has_bar:
+                c = tk.Canvas(self.body, width=bar_w, height=6, bg=THEME["bg"], highlightthickness=0)
+                c._ctx = ("total", None)  # type: ignore[attr-defined]
+                c.pack(anchor="w", pady=(2, 0))
+                c.create_rectangle(0, 0, bar_w, 6, fill=THEME["track"], width=0)
+                fill = c.create_rectangle(0, 0, 0, 6, fill=THEME["ok"], width=0)
+                pace = c.create_rectangle(0, 0, 0, 6, fill=THEME["pace"], width=0, state="hidden")
+            detail = self._label(self.body, "", THEME["muted"], 8, wraplength=bar_w)
+            detail._ctx = ("total", None)  # type: ignore[attr-defined]
+            detail.pack(anchor="w")
+
+        def update():
+            totals = self.api_totals()
+            if not totals:
+                return
+            t, now = totals[0], time.time()
+            extra = "".join(f" + {spend_mod.money_short(x.amount, x.currency)}" for x in totals[1:])
+            risk = t.over_by is not None and t.over_by > 0
+            color = self._color(t.used_pct) if t.limit else (THEME["warn"] if risk else THEME["fg"])
+            if view == "full":
+                self._set(head_amt, text="")
+                if t.limit:
+                    self._set(pct, text=f"{t.amount / t.limit * 100:.0f}%", fg=color)
+                    if c is not None:
+                        c.coords(fill, 0, 0, bar_w * max(0.0, min(1.0, (t.used_pct or 0) / 100)), 6)
+                        c.itemconfigure(fill, fill=color)
+                        start, end = (b.timestamp() for b in spend_mod.month_bounds())
+                        x = int(bar_w * (now - start) / (end - start))
+                        c.coords(pace, x - 1, 0, x + 1, 6)
+                        c.itemconfigure(pace, state="normal")
+                    text = f"{spend_mod.money(t.amount, t.currency)} of {spend_mod.money(t.limit, t.currency)}{extra}"
+                else:
+                    self._set(pct, text=spend_mod.money(t.amount, t.currency) + extra, fg=color)
+                    text = ""
+                if t.projected is not None:
+                    text += (" · " if text else "") + f"~{spend_mod.money(t.projected, t.currency)} by month end"
+                    if risk:
+                        text += f" · {spend_mod.money(t.over_by, t.currency)} over budget"
+                parts = " · ".join(f"{n} {spend_mod.money_short(a, t.currency)}" for n, a in t.parts[:3])
+                text += (" · " if text else "") + parts if parts else ""
+                self._set(detail, text=("⚠ " if risk else "") + text, fg=THEME["warn"] if risk else THEME["muted"])
+            else:
+                text = spend_mod.money_short(t.amount, t.currency) + extra
+                if t.limit:
+                    text = f"{t.amount / t.limit * 100:.0f}% · " + text
+                elif t.projected is not None and view == "condensed":
+                    text += f" · ~{spend_mod.money_short(t.projected, t.currency)}"
+                self._set(head_amt, text=("⚠ " if risk else "") + text, fg=color)
+        self._updaters.append(update)
+
     def _render_condensed(self, p: Provider) -> None:
         """One tight row per limit: label · mini bar · % · reset (or ⚠ time-to-limit)."""
         snap = self._snap(p)
@@ -807,8 +1035,11 @@ class Widget:
             while text and font.measure(text) > label_w - 6:
                 text = text[:-2] + "…" if len(text) > 2 else ""
             c.create_text(0, mid, text=text, anchor="w", fill=THEME["muted"], font=font_t)
-            c.create_rectangle(x0, mid - 2, x1, mid + 2, fill=THEME["track"], width=0)
-            fill = c.create_rectangle(x0, mid - 2, x0, mid + 2, fill=THEME["ok"], width=0)
+            bare_money = w.is_money and w.used_pct is None  # no budget: the amount replaces the bar
+            if not bare_money:
+                c.create_rectangle(x0, mid - 2, x1, mid + 2, fill=THEME["track"], width=0)
+            fill = c.create_rectangle(x0, mid - 2, x0, mid + 2, fill=THEME["ok"], width=0,
+                                      state="hidden" if bare_money else "normal")
             pace = c.create_rectangle(0, 0, 0, 0, fill=THEME["pace"], width=0, state="hidden")
             pct = c.create_text(x1 + 6 + pct_w - 4, mid, text="", anchor="e", fill=THEME["ok"], font=bold_t)
             right = c.create_text(W, mid, text="", anchor="e", fill=THEME["muted"], font=font_t)
@@ -819,7 +1050,11 @@ class Widget:
                     return
                 now = time.time()
                 color = self._color(win.used_pct)
-                if win.used_pct is not None:
+                ol = self.outlook(p, win, self._snap(p).fetched_at) if win.is_money else None
+                if win.is_money and win.used_pct is None:
+                    c.itemconfigure(pct, text=spend_mod.money_short(win.amount or 0, win.currency),
+                                    fill=THEME["warn"] if ol and ol.at_risk else THEME["fg"])
+                elif win.used_pct is not None:
                     c.coords(fill, x0, mid - 2, x0 + (x1 - x0) * max(0.0, min(1.0, win.used_pct / 100)), mid + 2)
                     c.itemconfigure(fill, fill=color)
                     c.itemconfigure(pct, text=f"{win.used_pct:.0f}%", fill=color)
@@ -827,6 +1062,8 @@ class Widget:
                     c.coords(fill, x0, mid - 2, x0, mid + 2)
                     c.itemconfigure(pct, text="")
                 elapsed = 1 - (win.resets_at - now) / win.length_s if win.resets_at and win.length_s else -1
+                if win.is_money and win.used_pct is None:
+                    elapsed = -1  # no bar, no pace marker
                 if 0 < elapsed < 1:
                     x = x0 + int((x1 - x0) * elapsed)
                     c.coords(pace, x, mid - 3, x + 1, mid + 3)
@@ -836,6 +1073,11 @@ class Widget:
                 pr = self.projection(p, win, self._snap(p).fetched_at)
                 if pr and pr.at_risk and pr.hits_at:
                     c.itemconfigure(right, text=f"⚠ {fmt_delta(pr.hits_at - now)}", fill=THEME["warn"])
+                elif ol and ol.at_risk:
+                    c.itemconfigure(right, text="⚠ over" if ol.over_by else f"⚠ {fmt_delta(ol.runs_out_at - now)}",
+                                    fill=THEME["warn"])
+                elif ol and ol.month_end is not None and win.used_pct is None:
+                    c.itemconfigure(right, text=f"~{spend_mod.money_short(ol.month_end, win.currency)}", fill=THEME["muted"])
                 elif win.resets_at:
                     left = win.resets_at - now
                     c.itemconfigure(right, text=f"↻ {fmt_delta(left)}" if left > 60 else "now", fill=THEME["muted"])
@@ -856,17 +1098,24 @@ class Widget:
         row = self._header(p, snap, size=size, plan=False)
         nums = tk.Frame(row, bg=THEME["bg"])
         nums.pack(side="right")
-        for w in [w for w in visible_windows(p, snap)[:3] if w.used_pct is not None]:
+        for w in [w for w in visible_windows(p, snap)[:3] if w.used_pct is not None or w.is_money]:
             lab = self._label(nums, "", THEME["ok"], size, True)
             lab.pack(side="left")
             lab._ctx = (p, w.label)  # type: ignore[attr-defined]
 
             def update(label=w.label, lab=lab):
                 win = self._win(p, label)
-                if win is None or win.used_pct is None:
+                if win is None:
+                    return
+                if win.used_pct is None:
+                    if win.is_money:
+                        ol = self.outlook(p, win, self._snap(p).fetched_at)
+                        self._set(lab, text=f" {spend_mod.money_short(win.amount or 0, win.currency)}"
+                                  f"{'⚠' if ol and ol.at_risk else ''}", fg=THEME["warn"] if ol and ol.at_risk else THEME["fg"])
                     return
                 pr = self.projection(p, win, self._snap(p).fetched_at)
-                self._set(lab, text=f" {win.used_pct:.0f}%{'⚠' if pr and pr.at_risk else ''}",
+                ol = self.outlook(p, win, self._snap(p).fetched_at)
+                self._set(lab, text=f" {win.used_pct:.0f}%{'⚠' if (pr and pr.at_risk) or (ol and ol.at_risk) else ''}",
                           fg=self._color(win.used_pct))
             self._updaters.append(update)
             self.tooltip.bind([lab], p, w.label)

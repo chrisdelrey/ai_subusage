@@ -85,6 +85,16 @@ class UsageWindow:
     resets_at: Optional[float] = None   # epoch seconds
     length_s: Optional[float] = None    # window length, enables the pace marker
     detail: str = ""                    # e.g. "$12.40 of $20.00"
+    # Money rows (API usage). kind: "spend" = month-to-date spend, "balance" = prepaid credit left.
+    # used_pct is only set when a (soft) budget/limit is configured; the amount is always shown.
+    amount: Optional[float] = None
+    currency: str = ""
+    kind: str = ""
+    limit: Optional[float] = None       # the soft budget (spend) or full balance (balance), if set
+
+    @property
+    def is_money(self) -> bool:
+        return self.kind in ("spend", "balance") and self.amount is not None
 
 
 @dataclass

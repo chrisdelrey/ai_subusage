@@ -270,7 +270,7 @@ def notes_dialog(parent, title: str, text: str, footer: str = "") -> tk.Toplevel
 KIND_TAG = {"auto": "Subscription", "key": "Subscription", "cookie": "Subscription", "api": "API usage",
             "command": "Custom"}
 KIND_FILTERS = (("all", "All"), ("sub", "Subscriptions"), ("api", "API usage"), ("cookie", "Browser session"))
-PAGES = (("providers", "My providers"), ("add", "Add providers"), ("display", "Display"),
+PAGES = (("providers", "My providers"), ("add", "Add providers"), ("display", "Display"), ("spend", "API spend"),
          ("tray", "Tray & startup"), ("data", "History & data"), ("about", "About & updates"))
 
 
@@ -328,6 +328,7 @@ class SettingsDialog:
         self._build_providers()
         self._build_add()
         self._build_display()
+        self._build_spend()
         self._build_tray()
         self._build_data()
         self._build_about()
@@ -486,6 +487,31 @@ class SettingsDialog:
         self.v_proj = toggle(r, "Warn when a limit will run out before it resets", self.cfg.get("projections", True))
         r = self._form_row(f, "Expired logins", "e.g. Hermes when you haven't used it lately; it comes back once you do.")
         self.v_expired = choice(r, EXPIRED, self.cfg.get("expired_display", "hide"))
+
+    def _build_spend(self) -> None:
+        f = self._page("spend", "API spend",
+                       "Pay-as-you-go APIs (OpenAI, Anthropic, OpenRouter…) show what you've spent this month, or the "
+                       "credit you have left, as soon as a key is pasted: no budget needed. SubUsage records the amounts "
+                       "so it can chart daily spend and project the month end. Budgets here are soft targets: they only "
+                       "color the bars and add a warning. SubUsage never sets or enforces a limit at any vendor.")
+        r = self._form_row(f, "Overall budget", "Optional soft target for all API providers together, in USD per month "
+                           "(e.g. 100). Turns the \"All APIs\" row into a bar colored by your thresholds.")
+        lbl(r, "$", THEME["muted"]).pack(side="left", padx=(0, 4))
+        self.v_api_budget = self._num(r, self.cfg.get("api_budget") or "", 8)
+        lbl(r, "per month", THEME["muted"]).pack(side="left", padx=(6, 0))
+        r = self._form_row(f, "All APIs row", "A total across your API providers at the top of the widget. It appears "
+                           "with two or more providers, or whenever an overall budget is set.")
+        self.v_api_total = toggle(r, "Show the \"All APIs\" total", self.cfg.get("api_total", True))
+        r = self._form_row(f, "Per provider", "Each API provider has its own optional budget (spend APIs) or full "
+                           "balance (prepaid APIs) under My providers. The widget's amber/red thresholds on the Display "
+                           "page apply to those bars too.")
+        button(r, "My providers", lambda: self.show("providers"), small=True).pack(side="left")
+        r = self._form_row(f, "Spend history", "Daily spend per provider and in total, this month and the last 90 days. "
+                           "Right-click a spend row in the widget for the same thing for one provider.")
+        button(r, "Open spend history…", lambda: self.w.open_spend_history(), small=True).pack(side="left")
+        apis = sorted(cls.default_name for cls in PROVIDERS.values() if getattr(cls, "auth", "") == "api")
+        r = self._form_row(f, "Covered", f"{len(apis)} APIs: " + ", ".join(apis) + ". Vendors' own usage pages remain "
+                           "the authoritative figures; SubUsage polls them every 15 minutes.")
 
     def _build_tray(self) -> None:
         from . import tray
@@ -1025,6 +1051,15 @@ class SettingsDialog:
                 log(f"start at login failed: {e}")
         cfg["projections"] = bool(self.v_proj.get())
         cfg["history"] = bool(self.v_hist.get())
+        try:
+            b = float(str(self.v_api_budget.get()).replace("$", "").replace(",", "").strip() or 0)
+        except ValueError:
+            b = 0.0
+        if b > 0:
+            cfg["api_budget"] = b
+        else:
+            cfg.pop("api_budget", None)
+        cfg["api_total"] = bool(self.v_api_total.get())
         cfg.pop("compact", None)
         cfg["check_updates"] = bool(self.v_updates.get())
         cfg["hide_unconfigured"] = bool(self.v_hide.get())
