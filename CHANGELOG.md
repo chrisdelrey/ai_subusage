@@ -3,6 +3,14 @@
 Every release has notes here; the release workflow publishes them, and the widget shows them before
 you update ("What's new") and once after it restarts.
 
+## 2.7.0
+- **API spend without budgets.** Every API provider now shows its amount as soon as the key works: **Spend (mo)** for month-to-date spend (OpenAI, Anthropic, DeepInfra…) or **Credit** for prepaid balance (OpenRouter, DeepSeek, fal, xAI…), in Full, Condensed and Compact views and in the tray tooltip. No budget needed; a budget is a *soft target* that only colors the bar and warns. SubUsage never limits anything at the vendor.
+- **Where it's heading:** each spend row says `~$31 by month end` from your recent burn rate (or the month's average until there's a week of readings), and `… over budget` when the projection passes a budget; credit rows say `~$2.00/day · lasts ~12d`.
+- **Spend history:** amounts are recorded locally alongside the percentages (kept 400 days). Hover a spend row for two weeks of daily bars; right-click → **Spend history…** for 14/30/90 days with totals and a per-day average.
+- **All APIs total:** a row at the top adds up this month's spend across your API providers (prepaid ones count what history says they spent since the 1st), with a projected month end and the top contributors. It appears with two or more API providers, or whenever an overall budget is set; right-click it for the combined history with a per-provider table, or hide it.
+- **Settings → API spend:** a new page for the overall soft budget and the All APIs row, with a one-paragraph explanation of what budgets do (and don't do) and a button for the spend history.
+- Balance rows are labelled **Credit** whether or not a full balance is set (was "Credit used"), so hidden limits and history keep working when you add one later.
+
 ## 2.6.0
 - **27 new subscriptions (39 built in).** Detected from your existing logins: **Windsurf**, **Kiro**, **Amazon Q Developer**, **Antigravity**, **Grok**, **Zed**, **Factory Droid**, **OpenCode Go**, **Kilo Pass**, **Codebuff**, **Amp**, **CodeRabbit**. With an API key: **MiniMax**, **Alibaba Coding Plan** (Qwen), **Warp**, **GitKraken AI**, **Chutes**, **Poe**. With a browser session: **Notion AI**, **Mistral** (Le Chat Pro/Team: Vibe and API budgets), **Perplexity**, **Augment Code**, **Devin**, **Raycast AI**, **T3 Chat**, **Manus**, **Ollama Cloud**. These are new, so please report any that misbehave.
 - **API usage (14 APIs):** OpenAI API and Anthropic API (month-to-date spend, with an Admin key), OpenRouter, xAI API, DeepSeek, Moonshot, DeepInfra, Vercel AI Gateway, SiliconFlow, Venice, fal, ElevenLabs, Tavily and Linkup. Every endpoint is pre-set: paste just the key. Each has a **Get key ↗** button that opens the right page, and instructions for which kind of key it needs. An optional monthly budget (spend APIs) or full balance (prepaid APIs) turns the number into a bar.

@@ -1,8 +1,8 @@
 """Local usage history (SQLite, next to the config file) and time-to-limit projections.
 
-Every successful fetch records one sample per limit. Nothing leaves your machine. Samples older than
-RETENTION_DAYS are pruned. Projections use the recent burn rate from history, falling back to the
-average pace since the window started.
+Every successful fetch records one sample per limit, and one money sample per API spend/balance row
+(the amount, budget or not). Nothing leaves your machine. Samples older than RETENTION_DAYS are pruned.
+Projections use the recent burn rate from history, falling back to the average pace since the window started.
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from typing import Optional
 from .core import Snapshot, UsageWindow, config_dir, fmt_delta, log
 
 RETENTION_DAYS = 30
+SPEND_RETENTION_DAYS = 400    # money samples are tiny; keep a year so month-over-month comparisons work
 SAME_PERIOD_S = 180       # resets_at values within this are the same window period
 RECENT_S = 3600           # burn rate looks at the last hour...
 MIN_SPAN_S = 600          # ...but needs at least 10 minutes of samples
@@ -23,6 +24,7 @@ RISK_MARGIN = 0.9         # warn only if the limit is hit before 90% of the rema
 _lock = threading.Lock()
 
 Sample = tuple[float, float, Optional[float]]  # (ts, used_pct, resets_at)
+MoneySample = tuple[float, float]               # (ts, amount)
 
 
 def db_path() -> Path:
@@ -36,6 +38,9 @@ def _connect() -> sqlite3.Connection:
     con.execute("CREATE TABLE IF NOT EXISTS samples (ts REAL NOT NULL, key TEXT NOT NULL, label TEXT NOT NULL, "
                 "used REAL NOT NULL, resets REAL)")
     con.execute("CREATE INDEX IF NOT EXISTS samples_key ON samples (key, label, ts)")
+    con.execute("CREATE TABLE IF NOT EXISTS money (ts REAL NOT NULL, key TEXT NOT NULL, label TEXT NOT NULL, "
+                "amount REAL NOT NULL, currency TEXT NOT NULL, kind TEXT NOT NULL)")
+    con.execute("CREATE INDEX IF NOT EXISTS money_key ON money (key, label, ts)")
     return con
 
 
@@ -44,13 +49,17 @@ def provider_key(ptype: str, name: str) -> str:
 
 
 def record(key: str, snap: Snapshot, ts: Optional[float] = None) -> None:
-    rows = [(ts or snap.fetched_at or time.time(), key, w.label, float(w.used_pct), w.resets_at)
-            for w in snap.windows if w.used_pct is not None]
-    if not rows:
+    t = ts or snap.fetched_at or time.time()
+    rows = [(t, key, w.label, float(w.used_pct), w.resets_at) for w in snap.windows if w.used_pct is not None]
+    cash = [(t, key, w.label, float(w.amount), w.currency or "USD", w.kind) for w in snap.windows if w.is_money]
+    if not rows and not cash:
         return
     try:
         with _lock, _connect() as con:
-            con.executemany("INSERT INTO samples VALUES (?, ?, ?, ?, ?)", rows)
+            if rows:
+                con.executemany("INSERT INTO samples VALUES (?, ?, ?, ?, ?)", rows)
+            if cash:
+                con.executemany("INSERT INTO money VALUES (?, ?, ?, ?, ?, ?)", cash)
     except sqlite3.Error as e:
         log(f"history: record failed: {e}")
 
@@ -62,6 +71,7 @@ def rename_key(old: str, new: str) -> None:
     try:
         with _lock, _connect() as con:
             con.execute("UPDATE samples SET key = ? WHERE key = ?", (new, old))
+            con.execute("UPDATE money SET key = ? WHERE key = ?", (new, old))
     except sqlite3.Error as e:
         log(f"history: rename failed: {e}")
 
@@ -77,10 +87,37 @@ def series(key: str, label: str, since: float) -> list[Sample]:
         return []
 
 
+def money_series(key: str, label: str, since: float) -> list[MoneySample]:
+    try:
+        with _lock, _connect() as con:
+            cur = con.execute("SELECT ts, amount FROM money WHERE key = ? AND label = ? AND ts >= ? ORDER BY ts",
+                              (key, label, since))
+            return [(float(t), float(a)) for t, a in cur.fetchall()]
+    except sqlite3.Error as e:
+        log(f"history: read failed: {e}")
+        return []
+
+
+def money_rows(since: float) -> list[tuple[str, str, str, str, list[MoneySample]]]:
+    """Every (key, label, currency, kind) with money samples since `since`, for the API spend total."""
+    try:
+        with _lock, _connect() as con:
+            cur = con.execute("SELECT key, label, currency, kind, ts, amount FROM money WHERE ts >= ? "
+                              "ORDER BY key, label, ts", (since,))
+            out: dict[tuple[str, str], tuple[str, str, list[MoneySample]]] = {}
+            for key, label, currency, kind, t, a in cur.fetchall():
+                out.setdefault((key, label), (currency, kind, []))[2].append((float(t), float(a)))
+            return [(k, lb, c, kd, s) for (k, lb), (c, kd, s) in out.items()]
+    except sqlite3.Error as e:
+        log(f"history: read failed: {e}")
+        return []
+
+
 def prune(days: int = RETENTION_DAYS) -> None:
     try:
         with _lock, _connect() as con:
             con.execute("DELETE FROM samples WHERE ts < ?", (time.time() - days * 86400,))
+            con.execute("DELETE FROM money WHERE ts < ?", (time.time() - SPEND_RETENTION_DAYS * 86400,))
     except sqlite3.Error as e:
         log(f"history: prune failed: {e}")
 
@@ -89,6 +126,7 @@ def clear() -> None:
     try:
         with _lock, _connect() as con:
             con.execute("DELETE FROM samples")
+            con.execute("DELETE FROM money")
         with _lock, sqlite3.connect(db_path()) as con:
             con.execute("VACUUM")
     except sqlite3.Error as e:

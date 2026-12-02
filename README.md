@@ -8,7 +8,7 @@ Runs on **Windows, macOS and Ubuntu/Linux**. Pure Python standard library, no de
   <img src="docs/widget.png" alt="SubUsage widget showing Claude, ChatGPT, Copilot, Gemini and Nous usage bars" width="320">
 </p>
 
-> **Subscriptions, not API billing.** SubUsage tracks the limits on plans you pay for monthly (Claude Max, ChatGPT Plus, Copilot Pro…). It doesn't track pay-per-token API spend.
+> **Subscriptions first, API spend too.** SubUsage tracks the limits on plans you pay for monthly (Claude Max, ChatGPT Plus, Copilot Pro…), and since 2.6 also what you've spent this month on pay-per-token APIs (OpenAI, Anthropic, OpenRouter…) with just an API key.
 
 ---
 
@@ -40,9 +40,9 @@ Runs on **Windows, macOS and Ubuntu/Linux**. Pure Python standard library, no de
 - **Only shows what you're using:** if a tool's saved login has expired because you haven't used it lately (say, Hermes), that subscription is parked. It's hidden, and SubUsage stops asking the vendor about it. It comes back by itself the moment you use the tool again and its login refreshes.
 - **Color thresholds:** green, then amber (70%), then red (90%). Both thresholds are adjustable.
 - **Uses the logins you already have:** reads the sign-in saved by Claude Code, Codex CLI, Gemini CLI, the Cursor app, JetBrains IDEs, Hermes and more. There are no passwords to enter.
-- **API usage too:** month-to-date spend or remaining credit for 14 pay-as-you-go APIs (OpenAI, Anthropic, OpenRouter, xAI, DeepSeek…). Paste just the key; every endpoint is pre-set, and each one has a **Get key ↗** button and step-by-step instructions.
+- **API spend too:** month-to-date spend or remaining credit for 14 pay-as-you-go APIs (OpenAI, Anthropic, OpenRouter, xAI, DeepSeek…). Paste just the key; every endpoint is pre-set, and each one has a **Get key ↗** button and step-by-step instructions. The amount shows right away, with a projected month end, daily spend charts and an **All APIs** total. A budget is optional and only ever a soft target: it colors the bar and warns, and never limits anything at the vendor.
 - **39 subscriptions built in, with search:** type in the picker to find one (Enter adds it), or filter your own list in Settings. Paste an API key for key-based plans, a browser session for website-only ones, or plug in anything else with a custom command.
-- **Settings window:** resizable, with a navigation menu (My providers · Add providers · Display · Tray & startup · History & data · About & updates). Providers are grouped by vendor, so Claude and the Anthropic API sit together, and each one collapses to a single line with its live status. Open one to edit it: login-file **Find…** (also searches WSL on Windows), **Browse…**, **Test**, **Get key ↗**, and one-click **Sign in with GitHub** for GitHub Copilot.
+- **Settings window:** resizable, with a navigation menu (My providers · Add providers · Display · API spend · Tray & startup · History & data · About & updates). Providers are grouped by vendor, so Claude and the Anthropic API sit together, and each one collapses to a single line with its live status. Open one to edit it: login-file **Find…** (also searches WSL on Windows), **Browse…**, **Test**, **Get key ↗**, and one-click **Sign in with GitHub** for GitHub Copilot.
 - **Gentle on vendors:** polls every 5 minutes by default, backs off on rate limits (honoring `Retry-After`), and keeps showing the last good data while it waits.
 - **Tray / menu bar icon on all three OSes:** a ring that fills with your tightest limit, a tooltip listing every subscription, and a menu to show/hide the widget, pause/resume updates, refresh, and toggle start at login.
 - **Run in background:** one switch makes SubUsage start at login and live in the tray, with the widget hidden until you want it. Control it from the command line too (`--show`, `--hide`, `--pause`, `--resume`, `--quit`).
@@ -214,12 +214,15 @@ Each subscription's row in Settings has:
 
 In **Add providers**, pick the **API usage** filter and add one, then press **Get key ↗** in its row: it opens the exact page where that key is created, and the row's instructions say which kind of key it must be (OpenAI and Anthropic need an **Admin** key; normal keys can't read billing, and Anthropic only offers Admin keys to organizations, not individual Console accounts). Paste the key and press **Test**.
 
-Most billing APIs report a number, not a limit, so you can give SubUsage one:
+Every API provider shows its number as soon as the key works: **Spend (mo)** with this month's spend (resets on the 1st, UTC), or **Credit** with the prepaid balance left. SubUsage records those amounts in its local history, so each row also says where it's heading (`~$31 by month end`, or `~$2/day · lasts ~12d` for prepaid credit), hovering shows two weeks of daily spend, and right-click → **Spend history…** opens daily bars for the last 14/30/90 days. With two or more API providers (or an overall budget) an **All APIs** row at the top adds everything up for the month; right-click it for the combined history with a per-provider table.
 
-- **Monthly budget** (spend APIs like OpenAI, Anthropic, DeepInfra): this month's spend becomes a bar against it, resetting on the 1st (UTC). Your thresholds and the pace marker apply, so you'll see if you're on track to overshoot.
+Budgets are optional, and they are **soft targets**: they change how SubUsage shows and warns, and nothing else. SubUsage never sets, changes or enforces a spending limit at any vendor, and it never blocks a key.
+
+- **Monthly budget** (spend APIs like OpenAI, Anthropic, DeepInfra): this month's spend becomes a bar against it. Your thresholds and the pace marker apply, and the row warns when the projected month end is over it.
 - **Full balance** (prepaid APIs like OpenRouter, DeepSeek, fal): what you top up to; the bar shows how much of it you've used, so it turns red as the credit runs low.
+- **Overall budget** (Settings → **API spend**): one soft target for all API providers together; it turns the **All APIs** row into a bar.
 
-Leave it blank to just show the amount as a line. API usage is checked every 15 minutes by default.
+API usage is checked every 15 minutes by default. Daily spend is derived from SubUsage's own readings, so it needs the widget to have run on more than one day, and the vendor's usage page remains the authoritative figure.
 
 ### Browser sessions
 
@@ -310,7 +313,7 @@ Updates are only installed when you click **Update now**. The daily check just l
 - **It only reads logins, never writes them.** SubUsage reads tokens that your CLIs and apps already saved. It never refreshes them on disk, rewrites them, or changes their permissions, so it can't sign you out of anything. Gemini is the one exception to "never refreshes": its short-lived token is refreshed **in memory only**.
 - **It only talks to the vendors.** Each provider calls only its own vendor's usage endpoint. There's no telemetry, no analytics, and no third-party server.
 - **Secrets in the config file:** API keys, browser sessions and GitHub tokens you add in Settings are stored in plain text in your config file. On macOS/Linux the file is `chmod 600`; on Windows it lives in your user-only `%APPDATA%`. To keep a key out of the file entirely, use `env:VAR_NAME`.
-- **History stays local:** usage samples go to `history.db` next to the config file and are pruned after 30 days. Turn history off or clear it in Settings.
+- **History stays local:** usage samples go to `history.db` next to the config file and are pruned after 30 days (API spend amounts are kept for 400 days so months can be compared). Turn history off or clear it in Settings.
 - **The source is small:** one file per provider under `subusage/providers/`. Read it before you run it.
 
 ## Command line

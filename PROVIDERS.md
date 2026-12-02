@@ -185,7 +185,7 @@ These read usage only the vendor's website shows. You paste the session (Cookie 
 
 ### API usage (pay as you go)
 
-All need just the key (env:VAR works). "Monthly budget" / "Full balance" are optional and only change how the number is shown.
+All need just the key (env:VAR works). The amount is always shown and recorded (daily spend, projected month end, "All APIs" total). "Monthly budget" / "Full balance" are optional soft targets that only change how the number is shown and warned about; SubUsage never sets or enforces a limit at the vendor.
 
 | API | Key | Request | Shows |
 |---|---|---|---|

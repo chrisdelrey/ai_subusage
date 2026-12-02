@@ -57,14 +57,19 @@ class SpendTests(HomeTestCase):
     def test_openai_without_budget(self):
         with mock.patch.object(api, "http_json", FakeHTTP({"organization/costs": self.COSTS2})):
             s = PROVIDERS["openai_api"]({"api_key": "k", "project_id": "proj_1"}).fetch()
-        self.assertEqual(s.notes, ["Spent this month: $5.00"])
+        self.assertEqual(s.notes, [])
+        w = s.windows[0]                     # no budget: still a row, with the amount but no percentage
+        self.assertEqual((w.label, w.used_pct, w.amount, w.currency, w.kind, w.limit),
+                         ("Spend (mo)", None, 5.0, "USD", "spend", None))
+        self.assertEqual(w.detail, "$5.00 this month")
+        self.assertTrue(w.resets_at and w.length_s and w.is_money)
 
     def test_anthropic(self):
         j = {"data": [{"results": [{"amount": "1250.5"}, {"amount": "49.5"}]}], "has_more": False}
         http = FakeHTTP({"cost_report": j})
         with mock.patch.object(api, "http_json", http):
             s = PROVIDERS["anthropic_api"]({"api_key": "sk-ant-admin01"}).fetch()
-        self.assertEqual(s.notes, ["Spent this month: $13.00"])
+        self.assertEqual((s.windows[0].amount, s.windows[0].detail), (13.0, "$13.00 this month"))
         h = http.calls[0]["headers"]
         self.assertEqual((h["x-api-key"], h["anthropic-version"]), ("sk-ant-admin01", "2023-06-01"))
         self.assertIn("starting_at=", http.calls[0]["url"])
@@ -74,6 +79,7 @@ class SpendTests(HomeTestCase):
         s = p.parse({"stripe_balance": -15.0, "recent": 2.0, "suspended": False},
                     {"months": [{"period": "2026-10", "total_cost": 900}, {"period": "2026-11", "total_cost": 500}]})
         self.assertAlmostEqual(s.windows[0].used_pct, 25)
+        self.assertEqual((s.windows[0].amount, s.windows[0].limit), (5.0, 20.0))
         self.assertIn("Credit left: $13.00", s.notes)
 
 
@@ -84,7 +90,8 @@ class BalanceTests(HomeTestCase):
                          "/api/v1/credits": {"data": {"total_credits": 50, "total_usage": 12.5}}})
         with mock.patch.object(api, "http_json", http):
             s = PROVIDERS["openrouter"]({"api_key": "sk-or-1", "budget": "50"}).fetch()
-        self.assertEqual(labels(s), ["Key limit (mo)", "Credit used"])
+        self.assertEqual(labels(s), ["Key limit (mo)", "Credit"])
+        self.assertEqual((s.windows[1].kind, s.windows[1].amount, s.windows[1].limit), ("balance", 37.5, 50.0))
         self.assertAlmostEqual(s.windows[0].used_pct, 25)
         self.assertAlmostEqual(s.windows[1].used_pct, 25)
         self.assertIn("This key this month: $4.20", s.notes)
@@ -95,20 +102,23 @@ class BalanceTests(HomeTestCase):
         with mock.patch.object(api, "http_json", http):
             s = PROVIDERS["openrouter"]({"api_key": "k"}).fetch()
         self.assertEqual(s.notes, ["This key this month: $1.00"])
+        self.assertEqual(labels(s), [])
 
     def test_deepseek(self):
         p = PROVIDERS["deepseek"]({"api_key": "k"})
         s = p.parse({"is_available": True, "balance_infos": [{"currency": "CNY", "total_balance": "70"},
                                                               {"currency": "USD", "total_balance": "10.50",
                                                                "granted_balance": "1.00"}]})
-        self.assertEqual(s.notes, ["Balance: $10.50", "Includes granted: $1.00"])
+        self.assertEqual(s.notes, ["Includes granted: $1.00"])
+        self.assertEqual((s.windows[0].label, s.windows[0].used_pct, s.windows[0].amount, s.windows[0].detail),
+                         ("Credit", None, 10.5, "$10.50 left"))
 
     def test_moonshot_region(self):
         http = FakeHTTP({"api.moonshot.cn": {"code": 0, "scode": "0x0", "status": True,
                                              "data": {"available_balance": 49.5, "voucher_balance": 0, "cash_balance": 49.5}}})
         with mock.patch.object(api, "http_json", http):
             s = PROVIDERS["moonshot"]({"api_key": "k", "region": "china"}).fetch()
-        self.assertEqual(s.notes, ["Balance: ¥49.50"])
+        self.assertEqual((s.windows[0].detail, s.windows[0].currency), ("¥49.50 left", "CNY"))
         with self.assertRaises(ProviderError):
             PROVIDERS["moonshot"]({}).parse({"code": 1, "scode": "0x1"})
 
@@ -122,24 +132,25 @@ class BalanceTests(HomeTestCase):
             PROVIDERS["xai_api"]({"api_key": "m"}).fetch()
 
     def test_simple_balances(self):
-        self.assertEqual(PROVIDERS["vercel_ai"]({}).parse({"balance": "12.34", "total_used": "7"}).notes,
-                         ["Balance: $12.34", "Used to date: $7.00"])
-        self.assertEqual(PROVIDERS["siliconflow"]({}).parse({"data": {"totalBalance": "3.2"}}).notes, ["Balance: $3.20"])
-        self.assertEqual(PROVIDERS["fal"]({}).parse({"username": "c", "credits": {"current_balance": 8, "currency": "USD"}}).notes,
-                         ["Balance: $8.00"])
+        def bal(s):
+            return s.windows[0].amount if s.windows and s.windows[0].kind == "balance" else None
+        s = PROVIDERS["vercel_ai"]({}).parse({"balance": "12.34", "total_used": "7"})
+        self.assertEqual((bal(s), s.notes), (12.34, ["Used to date: $7.00"]))
+        self.assertEqual(bal(PROVIDERS["siliconflow"]({}).parse({"data": {"totalBalance": "3.2"}})), 3.2)
+        self.assertEqual(bal(PROVIDERS["fal"]({}).parse({"username": "c", "credits": {"current_balance": 8, "currency": "USD"}})), 8)
         http = FakeHTTP({"api.fal.ai": {"credits": {"current_balance": 1}}})
         with mock.patch.object(api, "http_json", http):
             PROVIDERS["fal"]({"api_key": "id:secret"}).fetch()
         self.assertEqual(http.calls[0]["headers"]["Authorization"], "Key id:secret")
         with mock.patch.object(api, "http_json", FakeHTTP({"linkup.so": {"balance": 4}})):
-            self.assertEqual(PROVIDERS["linkup"]({"api_key": "k"}).fetch().notes, ["Balance: $4.00"])
+            self.assertEqual(bal(PROVIDERS["linkup"]({"api_key": "k"}).fetch()), 4)
 
     def test_venice(self):
         s = PROVIDERS["venice"]({}).parse({"canConsume": True, "balances": {"diem": 7.5, "usd": 2},
                                            "diemEpochAllocation": 10})
-        self.assertEqual(labels(s), ["DIEM (day)"])
+        self.assertEqual(labels(s), ["DIEM (day)", "Credit"])
         self.assertAlmostEqual(s.windows[0].used_pct, 25)
-        self.assertIn("Balance: $2.00", s.notes)
+        self.assertEqual((s.windows[1].amount, s.windows[1].used_pct, s.notes), (2.0, None, []))
 
 
 class QuotaTests(HomeTestCase):
