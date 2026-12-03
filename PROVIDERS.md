@@ -191,7 +191,7 @@ All need just the key (env:VAR works). The amount is always shown and recorded (
 |---|---|---|---|
 | OpenAI API | Admin key (`sk-admin-…`; Organization → Admin keys, Owners only) | `GET api.openai.com/v1/organization/costs?start_time=<1st of month>&bucket_width=1d` (paginated; optional `project_ids`) | Month-to-date spend |
 | Anthropic API | Admin key (`sk-ant-admin01-…`; platform.claude.com/settings/admin-keys, org admins only — individual accounts must set up an organization first) | `GET api.anthropic.com/v1/organizations/cost_report?starting_at=…&ending_at=…` (`amount` is a decimal string in cents) | Month-to-date spend |
-| OpenRouter | API key | `GET openrouter.ai/api/v1/key` and `/api/v1/credits` | Key limit, credit balance, key spend this month |
+| OpenRouter | API key; optional Management key (Settings → Management keys) | `GET openrouter.ai/api/v1/key` and `/api/v1/credits` with the API key; `GET /api/v1/activity` (per-day usage across all keys, last 30 completed UTC days) with the Management key | Credit balance, key limit and key spend; with a Management key: this month's spend across all keys, with per-day figures for the charts |
 | xAI API | Management key + Team ID | `GET management-api.x.ai/v1/billing/teams/<team>/prepaid/balance` (credit is a negative `total.val` in cents) | Prepaid credit |
 | DeepSeek API | API key | `GET api.deepseek.com/user/balance` | Balance (USD entry preferred) |
 | Moonshot API | API key | `GET api.moonshot.ai/v1/users/me/balance` (or `.cn`, CNY) | Available balance, vouchers |

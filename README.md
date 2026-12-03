@@ -100,7 +100,7 @@ Runs on **Windows, macOS and Ubuntu/Linux**. Pure Python standard library, no de
 |---|---|---|
 | **OpenAI API** | Admin key (`sk-admin-…`) | Spend this month (optionally one project) |
 | **Anthropic API** | Admin key (`sk-ant-admin01-…`; needs an organization, not an individual Console account) | Spend this month |
-| **OpenRouter** | API key | Credit balance, the key's limit, this month's spend on the key |
+| **OpenRouter** | API key, optional Management key | Credit balance and the key's own limit and spend; with a Management key, this month's spend across **all** your keys (what the Activity page shows), per day |
 | **xAI API** | Management key + Team ID | Prepaid credit |
 | **DeepSeek API** | API key | Balance |
 | **Moonshot API** (Kimi) | API key (global or China) | Balance |
@@ -222,7 +222,9 @@ Budgets are optional, and they are **soft targets**: they change how SubUsage sh
 - **Full balance** (prepaid APIs like OpenRouter, DeepSeek, fal): what you top up to; the bar shows how much of it you've used, so it turns red as the credit runs low.
 - **Overall budget** (Settings → **API spend**): one soft target for all API providers together; it turns the **All APIs** row into a bar.
 
-API usage is checked every 15 minutes by default. Daily spend is derived from SubUsage's own readings, so it needs the widget to have run on more than one day, and the vendor's usage page remains the authoritative figure.
+API usage is checked every 15 minutes by default. Daily spend is derived from SubUsage's own readings, so it needs the widget to have run on more than one day (OpenRouter with a Management key is the exception: it supplies its own per-day figures, so the charts are full from the first poll), and the vendor's usage page remains the authoritative figure.
+
+**OpenRouter and multiple keys.** An inference key can only report its own usage, so if you use several keys the row will look empty next to the Activity page. Add a **Management key** (openrouter.ai → Settings → Management keys) in the provider's settings: SubUsage then reads the account's per-day activity across every key, through yesterday (OpenRouter publishes completed UTC days only).
 
 ### Browser sessions
 

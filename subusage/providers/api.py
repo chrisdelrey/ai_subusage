@@ -57,16 +57,24 @@ class ApiProvider(Provider):
     def key_hint(self) -> str:
         return "Check it in Settings."
 
-    def spend(self, snap: Snapshot, amount: float, currency: str = "", label: str = "Spend (mo)") -> Snapshot:
-        """Month-to-date spend. Always a row; the soft budget (if any) adds the percentage and colors."""
+    def spend(self, snap: Snapshot, amount: float, currency: str = "", label: str = "Spend (mo)",
+              limit: Optional[float] = None, daily: Optional[list] = None, note: str = "") -> Snapshot:
+        """Month-to-date spend. Always a row; the soft budget (if any) adds the percentage and colors.
+        `daily` is the vendor's own per-day spend [(local day start, amount)] when it offers one."""
         currency = currency or self.currency
         start, end = month_bounds()
-        b = self.budget()
+        b = limit if limit is not None else self.budget()
         detail = f"{money(amount, currency)} of {money(b, currency)}" if b else f"{money(amount, currency)} this month"
+        if note:
+            detail += f" ({note})"
         snap.windows.append(UsageWindow(label, pct_of(amount, b) if b else None, end.timestamp(),
                                         (end - start).total_seconds(), detail,
-                                        amount=amount, currency=currency.upper(), kind="spend", limit=b))
+                                        amount=amount, currency=currency.upper(), kind="spend", limit=b, daily=daily))
         return snap
+
+    def soft_limit(self, key: str) -> Optional[float]:
+        b = fnum(self.setting(key).replace("$", "").replace(",", "").strip() or None)
+        return b if b and b > 0 else None
 
     def balance(self, snap: Snapshot, amount: float, currency: str = "", label: str = "Credit") -> Snapshot:
         """Prepaid credit left. Always a row; "Full balance" (if set) adds how much of it is used."""
@@ -196,31 +204,82 @@ class OpenRouterProvider(ApiProvider):
     type = "openrouter"
     default_name = "OpenRouter"
     vendor = "OpenRouter"
-    plans = "Credits, per-key limits"
-    setup = "openrouter.ai → Settings → Keys → Create key, then paste it. Shows your credit balance and the key's limit."
+    plans = "Credits, spend across keys, per-key limits"
+    setup = ("openrouter.ai → Settings → Keys → Create key, then paste it: shows your credit balance and that key's "
+             "own usage and limit. To see spend across ALL your keys (what the Activity page shows), also add a "
+             "Management key from Settings → Management keys: it reads the per-day totals of the last 30 days.")
     key_url = "https://openrouter.ai/settings/keys"
     key_help = "sk-or-… key. env:OPENROUTER_API_KEY works too."
     usage_url = "https://openrouter.ai/activity"
     accent = "#6467f2"
     budget_kind = "balance"
-    fields = api_fields("sk-or-… key. env:OPENROUTER_API_KEY works too.", "balance")
+    fields = (Field("api_key", "API key", "secret", "sk-or-… inference key: credit balance and this key's own usage. "
+                    "env:OPENROUTER_API_KEY works too."),
+              Field("mgmt_key", "Management key", "secret",
+                    "Optional: openrouter.ai → Settings → Management keys. Adds this month's spend across all your "
+                    "keys, per day, as on the Activity page. An inference key only reports its own usage."),
+              Field("spend_budget", "Monthly budget", "text",
+                    "Optional soft target for the all-keys spend (needs the Management key), e.g. 100: colors it "
+                    "as a bar and warns. Nothing is limited at OpenRouter."),
+              Field("budget", "Full balance", "text",
+                    "Optional: what you top up to, e.g. 25. Shows how much of it you've used as a bar; "
+                    "the balance is tracked either way."))
 
     def fetch(self) -> Snapshot:
-        h = {"Authorization": f"Bearer {self.key()}"}
-        try:
-            key = http_json("https://openrouter.ai/api/v1/key", h)
-        except HttpError as e:
-            raise self.rejected(e) from None
-        try:
-            credits = http_json("https://openrouter.ai/api/v1/credits", h)
-        except (HttpError, ProviderError):
-            credits = {}
-        return self.parse(key, credits)
+        inference, mgmt = self.setting("api_key"), self.setting("mgmt_key")
+        if not inference and not mgmt:
+            raise NotConfigured("No API key set; add it in Settings")
+        key: dict[str, Any] = {}
+        credits: dict[str, Any] = {}
+        activity: dict[str, Any] = {}
+        if inference:
+            h = {"Authorization": f"Bearer {inference}"}
+            try:
+                key = http_json("https://openrouter.ai/api/v1/key", h)
+            except HttpError as e:
+                raise self.rejected(e) from None
+            try:
+                credits = http_json("https://openrouter.ai/api/v1/credits", h)
+            except (HttpError, ProviderError):
+                credits = {}
+        if mgmt:
+            hm = {"Authorization": f"Bearer {mgmt}"}
+            try:
+                activity = http_json("https://openrouter.ai/api/v1/activity", hm)
+            except HttpError as e:
+                if e.status in (401, 403):
+                    raise ProviderError("OpenRouter rejected the Management key. It must come from Settings → "
+                                        "Management keys (an inference key can't read activity).") from None
+                raise
+            if not credits:
+                try:
+                    credits = http_json("https://openrouter.ai/api/v1/credits", hm)
+                except (HttpError, ProviderError):
+                    credits = {}
+        return self.parse(key, credits, activity)
 
-    def parse(self, key: dict[str, Any], credits: dict[str, Any]) -> Snapshot:
+    def parse(self, key: dict[str, Any], credits: dict[str, Any], activity: Optional[dict[str, Any]] = None) -> Snapshot:
         k = key.get("data") if isinstance(key.get("data"), dict) else {}
         c = credits.get("data") if isinstance(credits.get("data"), dict) else {}
         snap = Snapshot(plan="Free tier" if k.get("is_free_tier") else "")
+        rows = (activity or {}).get("data") if activity else None
+        if isinstance(rows, list):
+            # Per-day totals across every key and model for the last 30 completed UTC days (today is not in yet).
+            per_day: dict[str, float] = {}
+            for r in rows:
+                if isinstance(r, dict) and r.get("date"):
+                    per_day[str(r["date"])] = per_day.get(str(r["date"]), 0.0) + (fnum(r.get("usage")) or 0.0)
+            month_key = month_bounds()[0].strftime("%Y-%m")
+            month = sum(v for d, v in per_day.items() if d.startswith(month_key))
+            daily = []
+            for d, v in sorted(per_day.items()):
+                try:
+                    day = dt.datetime.strptime(d, "%Y-%m-%d")
+                except ValueError:
+                    continue
+                daily.append((day.replace(hour=0, minute=0, second=0, microsecond=0).timestamp(), v))
+            self.spend(snap, month, label="Spend (mo)", limit=self.soft_limit("spend_budget"), daily=daily,
+                       note="all keys, through yesterday")
         limit, left = fnum(k.get("limit")), fnum(k.get("limit_remaining"))
         if limit and left is not None:
             reset = str(k.get("limit_reset") or "").lower()

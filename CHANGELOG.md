@@ -9,6 +9,7 @@ you update ("What's new") and once after it restarts.
 - **Spend history:** amounts are recorded locally alongside the percentages (kept 400 days). Hover a spend row for two weeks of daily bars; right-click → **Spend history…** for 14/30/90 days with totals and a per-day average.
 - **All APIs total:** a row at the top adds up this month's spend across your API providers (prepaid ones count what history says they spent since the 1st), with a projected month end and the top contributors. It appears with two or more API providers, or whenever an overall budget is set; right-click it for the combined history with a per-provider table, or hide it.
 - **Settings → API spend:** a new page for the overall soft budget and the All APIs row, with a one-paragraph explanation of what budgets do (and don't do) and a button for the spend history.
+- **OpenRouter across all keys:** an inference key only reports its own usage, which made the row look empty next to the Activity page when you use several keys. Add a **Management key** (Settings → Management keys) and SubUsage shows this month's spend across every key, through yesterday, with OpenRouter's own per-day figures feeding the charts from the first poll. Optional monthly budget for it; the inference key stays optional for the credit balance and per-key limit.
 - Balance rows are labelled **Credit** whether or not a full balance is set (was "Credit used"), so hidden limits and history keep working when you add one later.
 
 ## 2.6.0

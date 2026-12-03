@@ -78,6 +78,21 @@ def daily(samples: list[MoneySample], kind: str, days: int, now: Optional[float]
     return sorted(buckets.items())
 
 
+def daily_for(w: UsageWindow, samples: list[MoneySample], days: int, now: Optional[float] = None) -> list[tuple[float, float]]:
+    """Per-day spend for a row: the vendor's own daily figures when the provider supplies them (exact, and
+    available from the first poll), otherwise derived from SubUsage's readings."""
+    now = now or time.time()
+    if w.daily:
+        today = day_start(now)
+        buckets = {today - i * 86400: 0.0 for i in range(days)}
+        for d, a in w.daily:
+            if d in buckets:
+                buckets[d] += a
+        if any(buckets.values()) or len(samples) < 2:
+            return sorted(buckets.items())
+    return daily(samples, w.kind, days, now)
+
+
 def spent_since(samples: list[MoneySample], kind: str, since: float) -> float:
     return sum(d for t, d in deltas(samples, kind) if t >= since)
 
@@ -124,6 +139,11 @@ def outlook(w: UsageWindow, samples: list[MoneySample], now: Optional[float] = N
         return None
     now = now or time.time()
     rate, source = spend_rate(samples, w.kind, now), "recent"
+    if w.daily and len(w.daily) >= 2:
+        # Vendor-supplied days: the average over the last week of completed days (today is usually partial).
+        last = [a for d, a in w.daily if d < day_start(now)][-RECENT_DAYS:]
+        if last:
+            rate, source = sum(last) / (len(last) * 86400), "recent"
     if w.kind == "spend":
         if rate is None and w.resets_at and w.length_s:
             elapsed = w.length_s - (w.resets_at - now)

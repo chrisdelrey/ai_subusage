@@ -91,6 +91,7 @@ class UsageWindow:
     currency: str = ""
     kind: str = ""
     limit: Optional[float] = None       # the soft budget (spend) or full balance (balance), if set
+    daily: Optional[list] = None        # vendor-supplied spend per day [(local day start, amount)], oldest first
 
     @property
     def is_money(self) -> bool:

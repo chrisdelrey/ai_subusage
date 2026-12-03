@@ -96,6 +96,36 @@ class BalanceTests(HomeTestCase):
         self.assertAlmostEqual(s.windows[1].used_pct, 25)
         self.assertIn("This key this month: $4.20", s.notes)
 
+    def test_openrouter_management_key_spend_across_keys(self):
+        import datetime as dt
+        from subusage.spend import month_bounds
+        start = month_bounds()[0]
+        d1 = (start + dt.timedelta(days=0)).strftime("%Y-%m-%d")
+        d2 = (start + dt.timedelta(days=1)).strftime("%Y-%m-%d")
+        prev = (start - dt.timedelta(days=1)).strftime("%Y-%m-%d")      # last month: not in the month figure
+        http = FakeHTTP({"/api/v1/activity": {"data": [
+            {"date": d1, "model": "a", "usage": 1.5, "requests": 3}, {"date": d1, "model": "b", "usage": 2.0},
+            {"date": d2, "model": "a", "usage": 0.25}, {"date": prev, "model": "a", "usage": 40.0}]},
+            "/api/v1/credits": {"data": {"total_credits": 50, "total_usage": 12.5}}})
+        with mock.patch.object(api, "http_json", http):
+            s = PROVIDERS["openrouter"]({"mgmt_key": "mk", "spend_budget": "10"}).fetch()   # no inference key needed
+        self.assertEqual(labels(s), ["Spend (mo)", "Credit"])
+        w = s.windows[0]
+        self.assertEqual((w.kind, w.amount, w.limit, w.used_pct), ("spend", 3.75, 10.0, 37.5))
+        self.assertEqual(w.detail, "$3.75 of $10.00 (all keys, through yesterday)")
+        self.assertEqual([a for _d, a in w.daily], [40.0, 3.5, 0.25])
+        self.assertEqual(s.windows[1].amount, 37.5)
+        self.assertEqual([c["url"] for c in http.calls], ["https://openrouter.ai/api/v1/activity",
+                                                            "https://openrouter.ai/api/v1/credits"])
+        self.assertEqual(http.calls[0]["headers"]["Authorization"], "Bearer mk")
+        bad = FakeHTTP({"/api/v1/activity": HttpError(401, ""), "/api/v1/key": {"data": {"usage_monthly": 0}},
+                        "/api/v1/credits": {"data": {}}})
+        with mock.patch.object(api, "http_json", bad), self.assertRaises(ProviderError) as cm:
+            PROVIDERS["openrouter"]({"api_key": "k", "mgmt_key": "mk"}).fetch()
+        self.assertIn("Management key", str(cm.exception))
+        with self.assertRaises(NotConfigured):
+            PROVIDERS["openrouter"]({}).fetch()
+
     def test_openrouter_without_credits_endpoint(self):
         http = FakeHTTP({"/api/v1/key": {"data": {"limit": None, "usage_monthly": 1}},
                          "/api/v1/credits": HttpError(403, "")})

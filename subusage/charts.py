@@ -187,7 +187,7 @@ class RowTooltip:
         if ol:
             src = {"recent": "last 7 days", "average": "since the 1st"}.get(ol.source, "")
             line(ol.summary(cur, now) + (f"  ({src})" if src else ""), THEME["warn"] if ol.at_risk else THEME["ok"])
-        days = spend_mod.daily(samples, window.kind, 14, now)
+        days = spend_mod.daily_for(window, samples, 14, now)
         W, H, T = 240, 76, 14   # T: band above the bars for the two labels
         c = tk.Canvas(box, width=W, height=H + 14, bg=THEME["panel"], highlightthickness=0)
         c.pack(anchor="w", pady=(6, 0))
@@ -304,7 +304,7 @@ class SpendHistoryWindow:
         top.update_idletasks()
         top.geometry(f"+{max(0, widget.root.winfo_x() - top.winfo_reqwidth() - 12)}+{widget.root.winfo_y()}")
 
-    def rows(self, since: float) -> list[tuple[str, str, str, list, Optional[float]]]:
+    def rows(self, since: float) -> list[tuple[str, str, str, list, Optional[float], Optional[UsageWindow]]]:
         """(name, currency, kind, samples, live month-to-date) for what this window covers. Spend providers report
         the month's figure themselves, which beats what history can reconstruct; balance providers don't."""
         if self.provider is not None:
@@ -313,14 +313,14 @@ class SpendHistoryWindow:
                 return []
             key = history.provider_key(self.provider.type, self.provider.name)
             return [(self.provider.name, win.currency, win.kind, history.money_series(key, self.label, since),
-                     win.amount if win.kind == "spend" else None)]
-        live: dict[tuple[str, str], tuple[str, Optional[float]]] = {}
+                     win.amount if win.kind == "spend" else None, win)]
+        live: dict[tuple[str, str], tuple[str, Optional[float], UsageWindow]] = {}
         for p in self.w.providers:
             for w in self.w._snap(p).windows:
                 if w.is_money:
-                    live[(history.provider_key(p.type, p.name), w.label)] = (p.name, w.amount if w.kind == "spend" else None)
-        return [(live.get((key, label), (key.split(":", 1)[-1], None))[0], cur, kind, samples,
-                 live.get((key, label), ("", None))[1])
+                    live[(history.provider_key(p.type, p.name), w.label)] = (p.name, w.amount if w.kind == "spend" else None, w)
+        return [(live.get((key, label), (key.split(":", 1)[-1], None, None))[0], cur, kind, samples,
+                 live.get((key, label), ("", None, None))[1], live.get((key, label), ("", None, None))[2])
                 for key, label, cur, kind, samples in history.money_rows(since)]
 
     def draw(self, days: int) -> None:
@@ -334,15 +334,15 @@ class SpendHistoryWindow:
         now = time.time()
         t0 = spend_mod.day_start(now) - (days - 1) * 86400
         rows = self.rows(t0 - 2 * 86400)
-        currencies = sorted({(cur or "USD").upper() for _n, cur, _k, _s, _m in rows}, key=lambda x: (x != "USD", x))
+        currencies = sorted({(cur or "USD").upper() for _n, cur, _k, _s, _m, _w in rows}, key=lambda x: (x != "USD", x))
         cur = currencies[0] if currencies else "USD"
         total = [0.0] * days
         per_name: list[tuple[str, float, float]] = []  # name, this month, this range
         start_month = spend_mod.month_bounds()[0].timestamp()
-        for name, rcur, kind, samples, live_month in rows:
+        for name, rcur, kind, samples, live_month, win in rows:
             if (rcur or "USD").upper() != cur:
                 continue
-            daily = spend_mod.daily(samples, kind, days, now)
+            daily = spend_mod.daily_for(win, samples, days, now) if win is not None else spend_mod.daily(samples, kind, days, now)
             for i, (_d, a) in enumerate(daily):
                 total[i] += a
             month = live_month if live_month is not None else spend_mod.spent_since(samples, kind, start_month)
