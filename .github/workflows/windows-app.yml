@@ -1,0 +1,75 @@
+name: windows-app
+
+# Builds the Windows app: a portable SubUsage.exe (single file) and a per-user SubUsage-X.Y.Z.msi installer.
+# Runs on demand (Actions → windows-app → Run workflow), on pushes that touch packaging, and on version tags,
+# where both files are also attached to the GitHub Release that release.yml creates.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+    paths: ["packaging/**", ".github/workflows/windows-app.yml"]
+  pull_request:
+    paths: ["packaging/**", ".github/workflows/windows-app.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Version
+        id: v
+        shell: bash
+        run: echo "version=$(python -c 'import subusage; print(subusage.__version__)')" >> "$GITHUB_OUTPUT"
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          dotnet tool install --global wix --version 5.0.2
+      - name: Icon and build stamp
+        shell: bash
+        run: |
+          python packaging/windows/make_icon.py build/subusage.ico
+          git rev-parse --short HEAD > subusage/BUILD
+      - name: PyInstaller (folder for the MSI, single file for portable use)
+        shell: bash
+        run: |
+          common="--noconfirm --windowed --icon build/subusage.ico --collect-submodules subusage --add-data CHANGELOG.md;. --add-data subusage/BUILD;subusage"
+          pyinstaller $common --name SubUsage --distpath dist subusage.pyw
+          pyinstaller $common --onefile --name SubUsage --distpath dist-onefile subusage.pyw
+      - name: Smoke test the build
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\SubUsage\SubUsage.exe -ArgumentList "--demo" -PassThru
+          Start-Sleep 8
+          if ($p.HasExited) { Write-Error "SubUsage.exe exited early with code $($p.ExitCode)"; exit 1 }
+          $p.Refresh()
+          if ($p.MainWindowTitle -match "exception|error") { Write-Error "SubUsage.exe crashed: $($p.MainWindowTitle)"; exit 1 }
+          Stop-Process -Id $p.Id -Force
+      - name: MSI (WiX)
+        shell: bash
+        run: |
+          wix build packaging/windows/SubUsage.wxs -arch x64 \
+            -d Version=${{ steps.v.outputs.version }} -d AppDir=dist/SubUsage -d IconPath=build/subusage.ico \
+            -sice ICE38 -sice ICE64 -sice ICE91 \
+            -o out/SubUsage-${{ steps.v.outputs.version }}.msi
+          cp dist-onefile/SubUsage.exe out/SubUsage-${{ steps.v.outputs.version }}-portable.exe
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SubUsage-${{ steps.v.outputs.version }}-windows
+          path: |
+            out/*.msi
+            out/*.exe
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 30); do gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break; sleep 20; done
+          gh release upload "$GITHUB_REF_NAME" out/*.msi out/*.exe --clobber

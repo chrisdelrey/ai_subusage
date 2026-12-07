@@ -6,6 +6,7 @@ happens when the user clicks "Update now", using whichever method matches how Su
   git     a `git clone` checkout       ->  git pull --ff-only
   pip     pip / pipx install           ->  pip install --upgrade git+https://github.com/<repo>.git@<ref>
   source  an unzipped download         ->  download the release zip from GitHub and replace the files
+  app     the Windows .exe / .msi build  ->  open the releases page to download the new installer
 """
 from __future__ import annotations
 
@@ -88,7 +89,14 @@ def install_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def is_frozen() -> bool:
+    """True for the packaged Windows app (PyInstaller), which can't update its own files in place."""
+    return bool(getattr(sys, "frozen", False))
+
+
 def install_kind(root: Optional[Path] = None) -> str:
+    if root is None and is_frozen():
+        return "app"
     root = root or install_root()
     if (root / ".git").exists():
         return "git"
@@ -245,6 +253,10 @@ def apply(info: UpdateInfo) -> str:
     root = install_root()
     kind = install_kind(root)
     log(f"update: applying {info.ref} via {kind}")
+    if kind == "app":
+        import webbrowser
+        webbrowser.open(f"{REPO_URL}/releases/latest")
+        raise ProviderError("this is the installed app; download the new installer from the page that just opened")
     if kind == "git":
         msg = _apply_git(root)
     elif kind == "pip":

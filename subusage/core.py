@@ -883,6 +883,8 @@ class Scheduler(threading.Thread):
 
 def launch_args() -> list[str]:
     """Command that starts the widget without a console window."""
+    if getattr(sys, "frozen", False):  # packaged app: the .exe is the launcher
+        return [sys.executable]
     exe = Path(sys.executable)
     if IS_WIN:
         pyw = exe.with_name("pythonw.exe")

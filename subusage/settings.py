@@ -567,7 +567,8 @@ class SettingsDialog:
         box.pack(fill="x")
         top = tk.Frame(box, bg=THEME["panel"])
         top.pack(fill="x")
-        kind = {"git": "git checkout", "pip": "pip/pipx install", "source": "downloaded folder"}[update.install_kind()]
+        kind = {"git": "git checkout", "pip": "pip/pipx install", "source": "downloaded folder",
+                "app": "Windows app"}[update.install_kind()]
         from . import AUTHOR
         lbl(top, f"{APP} {update.version_string()}", THEME["fg"], 9, True).pack(side="left")
         lbl(top, f"  ·  by {AUTHOR}  ·  {kind}", THEME["muted"], 8).pack(side="left")
