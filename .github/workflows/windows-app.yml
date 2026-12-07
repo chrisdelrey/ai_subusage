@@ -55,8 +55,10 @@ jobs:
         shell: bash
         run: |
           wix build packaging/windows/SubUsage.wxs -arch x64 \
-            -d Version=${{ steps.v.outputs.version }} -d AppDir=dist/SubUsage -d IconPath=build/subusage.ico \
+            -d Version=${{ steps.v.outputs.version }} -d AppDir="$(pwd -W)/dist/SubUsage" -d IconPath=build/subusage.ico \
             -o out/SubUsage-${{ steps.v.outputs.version }}.msi
+          size=$(stat -c %s out/SubUsage-${{ steps.v.outputs.version }}.msi)
+          [ "$size" -gt 5000000 ] || { echo "MSI is only $size bytes: the app files weren't included"; exit 1; }
           cp dist-onefile/SubUsage.exe out/SubUsage-${{ steps.v.outputs.version }}-portable.exe
           ls -l out
       - uses: actions/upload-artifact@v4
