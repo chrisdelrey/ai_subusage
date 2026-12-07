@@ -6,6 +6,7 @@ name: windows-app
 on:
   workflow_dispatch:
   push:
+    branches: ["**"]
     tags: ["v*"]
     paths: ["packaging/**", ".github/workflows/windows-app.yml"]
   pull_request:
