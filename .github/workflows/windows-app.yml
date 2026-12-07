@@ -56,7 +56,6 @@ jobs:
         run: |
           wix build packaging/windows/SubUsage.wxs -arch x64 \
             -d Version=${{ steps.v.outputs.version }} -d AppDir=dist/SubUsage -d IconPath=build/subusage.ico \
-            -sice ICE38 -sice ICE64 -sice ICE91 \
             -o out/SubUsage-${{ steps.v.outputs.version }}.msi
           cp dist-onefile/SubUsage.exe out/SubUsage-${{ steps.v.outputs.version }}-portable.exe
           ls -l out
