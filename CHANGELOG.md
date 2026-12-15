@@ -3,6 +3,11 @@
 Every release has notes here; the release workflow publishes them, and the widget shows them before
 you update ("What's new") and once after it restarts.
 
+## 2.7.1
+- **The real numbers on hover.** Hover a limit to see the vendor's own figures, the way its usage page shows them: `58% used · 42% left`, counts or amounts when the vendor reports them (`192 of 300`, `$12.50 of $50.00` for Claude extra usage), and the reset as a clock time (`Resets in 2d 4h · Fri 3:27 AM`). Vendors that only report a percentage (Claude, ChatGPT, Gemini, Nous…) say so, with a pointer to their usage page for comparing.
+- **The white tick, explained.** It's the pace marker: where you'd be if you spread the limit evenly until it resets. The hover now says where it is and how far over or under it you are (`White tick = even pace: 68% by now. You're 10 points under pace.`), and the chart draws the same even-pace line. Don't want it? **Settings → Display → Pace marker**.
+- **Multi-monitor fix:** the hover popup, History, Spend history and Settings now open on the widget's own monitor. Before, a widget on a monitor above or left of the main one sent them to the edge of the main monitor. The widget also keeps a saved position on a secondary monitor instead of jumping back to the main one (Windows).
+
 ## 2.7.0
 - **API spend without budgets.** Every API provider now shows its amount as soon as the key works: **Spend (mo)** for month-to-date spend (OpenAI, Anthropic, DeepInfra…) or **Credit** for prepaid balance (OpenRouter, DeepSeek, fal, xAI…), in Full, Condensed and Compact views and in the tray tooltip. No budget needed; a budget is a *soft target* that only colors the bar and warns. SubUsage never limits anything at the vendor.
 - **Where it's heading:** each spend row says `~$31 by month end` from your recent burn rate (or the month's average until there's a week of readings), and `… over budget` when the projection passes a budget; credit rows say `~$2.00/day · lasts ~12d`.

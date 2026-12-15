@@ -378,6 +378,29 @@ def fmt_delta(seconds: float) -> str:
     return f"{m}m"
 
 
+def fmt_clock(ts: float, now: Optional[float] = None) -> str:
+    """A reset time the way vendors' usage pages show it: '3:40 PM' today, 'Tue 3:40 PM' this week,
+    'Dec 28' later."""
+    now = time.time() if now is None else now
+    t, n = dt.datetime.fromtimestamp(ts), dt.datetime.fromtimestamp(now)
+    clock = t.strftime("%I:%M %p").lstrip("0")
+    if t.date() == n.date():
+        return clock
+    if 0 < (t.date() - n.date()).days < 7:
+        return f"{t.strftime('%a')} {clock}"
+    return f"{t.strftime('%b')} {t.day}"
+
+
+def pace_pct(w: "UsageWindow", now: Optional[float] = None) -> Optional[float]:
+    """Even pace: the % you'd have used by now if you spread the limit evenly over its window.
+    This is where the white tick on a bar sits. None when the window's length or reset is unknown."""
+    if not (w.resets_at and w.length_s):
+        return None
+    now = time.time() if now is None else now
+    frac = 1 - (w.resets_at - now) / w.length_s
+    return frac * 100 if 0 < frac < 1 else None
+
+
 def title_case(s: Any) -> str:
     return str(s).replace("_", " ").replace("-", " ").strip().title() if s else ""
 
@@ -754,6 +777,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "sort": "manual",           # manual | tightest
     "history": True,            # keep local usage history (enables projections and charts)
     "projections": True,        # warn when a limit is on pace to run out before it resets
+    "pace_marker": True,        # white tick on bars: where even use of the window would be by now
     "expired_display": "hide",  # parked (expired-login) subscriptions: hide | dim | show
     "tray": "both" if sys.platform in ("win32", "darwin") else "off",  # system tray: off | both | tray (icon only)
     "background": False,      # run in the background: start at login, icon only, widget starts hidden

@@ -33,7 +33,8 @@ Runs on **Windows, macOS and Ubuntu/Linux**. Pure Python standard library, no de
 ## Features
 
 - **Every limit at a glance:** 5-hour sessions, weekly caps, daily model quotas, monthly credits, each with a reset countdown.
-- **Pace marker:** a white tick on each bar shows where you'd be if you used the window evenly. If the bar is past the tick, you're burning faster than the window allows.
+- **Pace marker:** a white tick on each bar shows where you'd be if you used the window evenly. If the bar is past the tick, you're burning faster than the window allows. Hover the bar for the exact figure ("You're 10 points over pace"), or turn the tick off in Settings → Display.
+- **The vendor's own numbers on hover:** `58% used · 42% left`, counts or amounts where the vendor reports them (`192 of 300`), and the reset as a clock time, so you can check them against the vendor's usage page. Double-click a subscription's name to open that page.
 - **Time to limit:** when a limit is on pace to run out before it resets, SubUsage says so ("⚠ At this pace: limit in ~47m"). It uses your burn rate over the last hour, or the average since the window started.
 - **Usage history:** every check is saved locally (30 days). Hover a limit for a mini chart of the current window with its projection, or right-click → **History…** for the last 24 h / 7 / 30 days.
 - **Declutter:** hide limits you don't care about, collapse a subscription to one line (▾), and sort so whatever's closest to its limit is on top.

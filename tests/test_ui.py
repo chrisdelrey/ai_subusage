@@ -143,7 +143,16 @@ class UiSmokeTests(HomeTestCase):
             w.tooltip.show(100, 100, a, a.snapshot.windows[0])
             self.pump(w.root)
             self.assertIsNotNone(w.tooltip.top)
+            texts = " | ".join(str(x.cget("text")) for x in w._all_widgets(w.tooltip.top) if hasattr(x, "cget")
+                               and "text" in x.keys())
+            self.assertIn("20% used · 80% left", texts)                 # the vendor's figure, both ways round
+            self.assertIn("White tick = even pace: 80% by now", texts)  # 4 h into a 5 h window
+            self.assertIn("60 points under pace", texts)
+            self.assertIn("reports a percentage only", texts)
             w.tooltip.hide()
+            w.cfg["pace_marker"] = False
+            self.assertEqual(w.pace_fraction(a.snapshot.windows[0], now), -1)
+            w.cfg["pace_marker"] = True
             w.open_history(a, "Session (5h)")
             self.pump(w.root)
 
