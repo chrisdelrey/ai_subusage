@@ -647,13 +647,16 @@ class SettingsDialog:
             if isinstance(res, Exception):
                 self.upd_status.configure(text=f"✗ Update failed: {res}", fg=THEME["err"])
                 return
-            self.upd_status.configure(text=f"✓ {res}. Restarting…", fg=THEME["ok"])
+            app = update.install_kind() == "app"  # the installer starts the new version itself
+            self.upd_status.configure(text=f"✓ {res}. " + ("Closing so it can finish…" if app else "Restarting…"),
+                                      fg=THEME["ok"])
             # Shown once after the restart, even offline; also tells the new version what you came from.
             self.w.cfg["pending_whats_new"] = {"from": info.current, "to": info.latest, "notes": info.notes}
 
             def restart():
                 try:
-                    update.restart()
+                    if not app:
+                        update.restart()
                 finally:
                     self.w.quit()
             self.top.after(900, restart)
