@@ -40,7 +40,7 @@ Runs on **Windows, macOS and Ubuntu/Linux**. Pure Python standard library, no de
 - **Declutter:** hide limits you don't care about, collapse a subscription to one line (▾), and sort so whatever's closest to its limit is on top.
 - **Only shows what you're using:** if a tool's saved login has expired because you haven't used it lately (say, Hermes), that subscription is parked. It's hidden, and SubUsage stops asking the vendor about it. It comes back by itself the moment you use the tool again and its login refreshes.
 - **Color thresholds:** green, then amber (70%), then red (90%). Both thresholds are adjustable.
-- **Uses the logins you already have:** reads the sign-in saved by Claude Code, Codex CLI, Gemini CLI, the Cursor app, JetBrains IDEs, Hermes and more. There are no passwords to enter.
+- **Uses the logins you already have:** reads the sign-in saved by Claude Code, Codex CLI, Gemini CLI, the Cursor app, JetBrains IDEs, Hermes and more. There are no passwords to enter. Credentials stay on your computer; see [Privacy and security](#privacy-and-security) for exactly what's read and where it goes.
 - **API spend too:** month-to-date spend or remaining credit for 14 pay-as-you-go APIs (OpenAI, Anthropic, OpenRouter, xAI, DeepSeek…). Paste just the key; every endpoint is pre-set, and each one has a **Get key ↗** button and step-by-step instructions. The amount shows right away, with a projected month end, daily spend charts and an **All APIs** total. A budget is optional and only ever a soft target: it colors the bar and warns, and never limits anything at the vendor.
 - **39 subscriptions built in, with search:** type in the picker to find one (Enter adds it), or filter your own list in Settings. Paste an API key for key-based plans, a browser session for website-only ones, or plug in anything else with a custom command.
 - **Settings window:** resizable, with a navigation menu (My providers · Add providers · Display · API spend · Tray & startup · History & data · About & updates). Providers are grouped by vendor, so Claude and the Anthropic API sit together, and each one collapses to a single line with its live status. Open one to edit it: login-file **Find…** (also searches WSL on Windows), **Browse…**, **Test**, **Get key ↗**, and one-click **Sign in with GitHub** for GitHub Copilot.
@@ -317,10 +317,36 @@ Updates are only installed when you click **Update now**. The daily check just l
 
 ## Privacy and security
 
-- **It only reads logins, never writes them.** SubUsage reads tokens that your CLIs and apps already saved. It never refreshes them on disk, rewrites them, or changes their permissions, so it can't sign you out of anything. Gemini is the one exception to "never refreshes": its short-lived token is refreshed **in memory only**.
-- **It only talks to the vendors.** Each provider calls only its own vendor's usage endpoint. There's no telemetry, no analytics, and no third-party server.
-- **Secrets in the config file:** API keys, browser sessions and GitHub tokens you add in Settings are stored in plain text in your config file. On macOS/Linux the file is `chmod 600`; on Windows it lives in your user-only `%APPDATA%`. To keep a key out of the file entirely, use `env:VAR_NAME`.
-- **History stays local:** usage samples go to `history.db` next to the config file and are pruned after 30 days (API spend amounts are kept for 400 days so months can be compared). Turn history off or clear it in Settings.
+**In short:** SubUsage reads sign-ins that are already on your computer and asks each vendor how much of your plan you've used. Your credentials stay on your machine and are sent only to the vendor they belong to. There's no SubUsage server, no telemetry and no analytics.
+
+### How each kind of provider signs in
+
+| Kind | What SubUsage reads | Where it's sent | Official API? |
+|---|---|---|---|
+| **Claude** | Claude Code's sign-in token (`~/.claude/.credentials.json`, or the macOS Keychain item `Claude Code-credentials`) | `api.anthropic.com/api/oauth/usage` only | No. It's the internal endpoint behind Claude Code's `/usage`. See the note below. |
+| **ChatGPT** | Codex CLI's sign-in (`~/.codex/auth.json`) | `chatgpt.com/backend-api/wham/usage` only. Requests identify as `codex-cli`, the same as the Codex CLI. | No, internal endpoint |
+| **GitHub Copilot** | A token from **Sign in with GitHub**, a pasted token, or `gh auth token` | `api.github.com/copilot_internal/user` only | No, internal endpoint. **Sign in with GitHub** uses the OAuth app of GitHub's own Copilot editor plugin (`read:user` scope), so GitHub's consent page names that app, not SubUsage. |
+| **Gemini** | Gemini CLI's sign-in (`~/.gemini/oauth_creds.json`) | `cloudcode-pa.googleapis.com` only | No, internal endpoint. When the 1-hour token expires, SubUsage refreshes it **in memory** using the OAuth client ID and secret from your installed Gemini CLI. It never writes back to `~/.gemini`. |
+| **Other app and CLI logins** (Cursor, JetBrains, Windsurf, Kiro, Nous…) | That app's saved token or local file | That vendor only; JetBrains and Windsurf make no network calls at all | Mostly internal endpoints |
+| **Browser sessions** (Notion, Perplexity, Mistral…) | The cookies you paste, trimmed to the ones that vendor needs | That vendor's website only | No. These read the same pages your browser does. A session cookie is a full login to that site, so treat it like a password. |
+| **API usage** (OpenAI, Anthropic, OpenRouter…) | The API key you paste | That vendor's billing or balance API | Yes, for most |
+
+[PROVIDERS.md](PROVIDERS.md) lists the exact file, host and endpoint for every provider.
+
+### Using your Claude login: read this first
+
+Anthropic's [usage policy for Claude Code](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) says Claude subscription sign-ins are meant for Claude Code and Anthropic's own apps, and that third-party developers "may not collect, store, or intermediate Claude.ai credentials or session tokens". Anthropic says it may enforce this without notice.
+
+SubUsage reads Claude Code's token from your own computer, uses it only to ask Anthropic how much of your plan is used, and never stores, copies or sends it anywhere else. It never uses your plan to run Claude. Anthropic could still see this as outside the policy, or change the endpoint, and the Claude row could stop working at any time. If that's a risk you don't want, turn the Claude provider off in Settings. Claude Code's `/usage` command and the claude.ai usage page show the same numbers.
+
+The same applies in spirit to the other internal endpoints above: vendors don't publish them for third-party tools, and each vendor's terms are theirs to enforce.
+
+### What SubUsage does and doesn't do with your data
+
+- **It only reads logins, never writes them.** It never refreshes tokens on disk, rewrites them or changes their permissions, so it can't sign you out of anything. Gemini's in-memory refresh is the one exception to "never refreshes".
+- **Secrets in the config file:** API keys, browser sessions and GitHub tokens you paste in Settings are stored in plain text in your config file. On macOS and Linux the file is `chmod 600`; on Windows it lives in your user-only `%APPDATA%`. To keep a key out of the file, use `env:VAR_NAME`.
+- **History stays local:** usage samples go to `history.db` next to the config file and are deleted after 30 days. API spend amounts are kept for 400 days so months can be compared. You can turn history off or clear it in Settings.
+- **Updates come from this repository only:** the daily check asks GitHub for the latest release (or the version on `main` until the first release is tagged), and an update installs only when you click **Update now**.
 - **The source is small:** one file per provider under `subusage/providers/`. Read it before you run it.
 
 ## Command line
