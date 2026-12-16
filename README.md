@@ -120,6 +120,10 @@ The providers added in 2.6 were built against the vendors' documented response s
 
 ## Install
 
+**Windows, easiest:** download `SubUsage-X.Y.Z.msi` (or the portable `.exe`) from the [latest release](https://github.com/chrisdelrey/ai_subusage/releases/latest) and run it. It installs for your user only, without admin rights, and needs no Python. The build isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC": click **More info**, then **Run anyway**.
+
+Everywhere else, or to run from source:
+
 ### 1. Python 3.10+ with Tk
 
 | OS | What to do |
@@ -203,13 +207,13 @@ Each subscription's row in Settings has:
   <img src="docs/picker.png" alt="Add subscription picker" width="440">
 </p>
 
-**Save** applies changes immediately. Everything lives in a JSON config file you can also edit by hand:
-
-To track multiple accounts with the same provider, add it once per account in **Add providers**.
+**Multiple accounts:** to track multiple accounts with the same provider, add it once per account in **Add providers**.
 Give each row a distinct name and configure its own login file, key, or browser session. For Claude
 Code and Codex, each account needs a separate CLI login file; select it with **Browse…**. A blank
 login file uses the default login, so two blank rows will show the same account. Some providers only
 expose the currently signed-in app account and cannot select another login independently.
+
+**Save** applies changes immediately. Everything lives in a JSON config file you can also edit by hand:
 
 | OS | Config file |
 |---|---|
