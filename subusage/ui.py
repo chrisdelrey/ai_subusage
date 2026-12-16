@@ -11,7 +11,8 @@ from typing import Any, Optional
 
 from . import APP
 from .core import (FETCH_HOOKS, IS_MAC, IS_WIN, Provider, instance_messages, start_instance_listener, Scheduler, Snapshot, UsageWindow, build_providers,
-                   config_path, fmt_delta, log, log_path, open_path, save_config, set_startup, startup_enabled)
+                   config_path, fmt_delta, log, log_path, open_path, pace_pct, save_config, set_startup, startup_enabled)
+from . import screen
 from . import spend as spend_mod
 
 THEME = {
@@ -306,12 +307,20 @@ class Widget:
         n = len({id(p) for p, _w in self.money_rows()})
         return n >= 2 or (n >= 1 and self.api_budget() is not None)
 
+    def pace_fraction(self, win: UsageWindow, now: float) -> float:
+        """How far through its window a limit is (0..1), for the pace marker; -1 when there's no marker."""
+        if not self.cfg.get("pace_marker", True):
+            return -1
+        p = pace_pct(win, now)
+        return -1 if p is None else p / 100
+
     # ----- window plumbing
     def _place(self) -> None:
         self.root.update_idletasks()
         x, y = self.cfg.get("x"), self.cfg.get("y")
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        if x is None or y is None or not (0 <= x < sw - 40 and 0 <= y < sh - 40):
+        sw = self.root.winfo_screenwidth()
+        # A saved spot on a secondary monitor can have negative coordinates; keep it while that monitor is there.
+        if x is None or y is None or not screen.on_screen(self.root, int(x), int(y)):
             x, y = sw - self.width - 24, 48
         self.root.geometry(f"+{int(x)}+{int(y)}")
 
@@ -854,7 +863,7 @@ class Widget:
                     self._set(pct, text="")
                     c.coords(fill, 0, 0, 0, 6)
                 # Pace marker: where you'd be if you used the window evenly until it resets.
-                elapsed = 1 - (win.resets_at - now) / win.length_s if win.resets_at and win.length_s else -1
+                elapsed = self.pace_fraction(win, now)
                 if 0 < elapsed < 1:
                     x = int(bar_w * elapsed)
                     c.coords(pace, x - 1, 0, x + 1, 6)
@@ -914,7 +923,7 @@ class Widget:
                 if c is not None:
                     c.coords(fill, 0, 0, bar_w * max(0.0, min(1.0, win.used_pct / 100)), 6)
                     c.itemconfigure(fill, fill=color)
-                    elapsed = 1 - (win.resets_at - now) / win.length_s if win.resets_at and win.length_s else -1
+                    elapsed = self.pace_fraction(win, now)
                     if 0 < elapsed < 1:
                         x = int(bar_w * elapsed)
                         c.coords(pace, x - 1, 0, x + 1, 6)
@@ -989,7 +998,7 @@ class Widget:
                         start, end = (b.timestamp() for b in spend_mod.month_bounds())
                         x = int(bar_w * (now - start) / (end - start))
                         c.coords(pace, x - 1, 0, x + 1, 6)
-                        c.itemconfigure(pace, state="normal")
+                        c.itemconfigure(pace, state="normal" if self.cfg.get("pace_marker", True) else "hidden")
                     text = f"{spend_mod.money(t.amount, t.currency)} of {spend_mod.money(t.limit, t.currency)}{extra}"
                 else:
                     self._set(pct, text=spend_mod.money(t.amount, t.currency) + extra, fg=color)
@@ -1061,7 +1070,7 @@ class Widget:
                 else:
                     c.coords(fill, x0, mid - 2, x0, mid + 2)
                     c.itemconfigure(pct, text="")
-                elapsed = 1 - (win.resets_at - now) / win.length_s if win.resets_at and win.length_s else -1
+                elapsed = self.pace_fraction(win, now)
                 if win.is_money and win.used_pct is None:
                     elapsed = -1  # no bar, no pace marker
                 if 0 < elapsed < 1:

@@ -51,6 +51,7 @@ class ClaudeTests(HomeTestCase):
         self.assertEqual(s.plan, "Max")
         self.assertEqual(labels(s), ["Session (5h)", "Weekly", "Weekly · Sonnet", "Extra usage (mo)"])
         self.assertAlmostEqual(s.windows[3].used_pct, 25)
+        self.assertEqual(s.windows[3].detail, "$12.50 of $50.00")  # minor units (cents)
         h = http.last("/api/oauth/usage")["headers"]
         self.assertEqual(h["Authorization"], "Bearer sk-ant-oat01-x")
         self.assertEqual(h["anthropic-beta"], "oauth-2025-04-20")

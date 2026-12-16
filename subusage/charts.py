@@ -6,9 +6,9 @@ import time
 import tkinter as tk
 from typing import Optional
 
-from . import history
+from . import history, screen
 from . import spend as spend_mod
-from .core import UsageWindow, fmt_delta
+from .core import UsageWindow, fmt_clock, fmt_delta, pace_pct
 from .ui import FONT, THEME, fsize
 
 
@@ -60,6 +60,19 @@ def draw_series(c: tk.Canvas, samples: list[history.Sample], x0: float, x1: floa
         c.create_line(*pts, fill=color, width=width)
     elif len(pts) == 2:
         c.create_oval(pts[0] - 2, pts[1] - 2, pts[0] + 2, pts[1] + 2, fill=color, width=0)
+
+
+def pct_text(v: float) -> str:
+    """37.0 -> '37', 37.46 -> '37.5'."""
+    return f"{v:.1f}".rstrip("0").rstrip(".")
+
+
+def place_beside_widget(top: tk.Toplevel, widget) -> None:
+    """Open a window next to the widget, on the widget's monitor."""
+    wx, wy = widget.root.winfo_x(), widget.root.winfo_y()
+    x, y = screen.beside(screen.work_area(top, wx, wy), wx, wy, widget.root.winfo_width(),
+                         top.winfo_reqwidth(), top.winfo_reqheight())
+    top.geometry(f"+{x}+{y}")
 
 
 class RowTooltip:
@@ -130,14 +143,23 @@ class RowTooltip:
             self._money_body(box, line, provider, window, now)
             self._place(top, x, y)
             return
+        # The vendor's own figures first, so they can be compared with its usage page.
         bits = []
         if window.used_pct is not None:
-            bits.append(f"{window.used_pct:.1f}% used")
+            bits.append(f"{pct_text(window.used_pct)}% used · {pct_text(100 - window.used_pct)}% left")
         if window.detail:
             bits.append(window.detail)
+        if bits:
+            line(" · ".join(bits), size=9)
         if window.resets_at:
-            bits.append(f"resets in {fmt_delta(window.resets_at - now)}")
-        line(" · ".join(bits), THEME["muted"])
+            line(f"Resets in {fmt_delta(window.resets_at - now)} · {fmt_clock(window.resets_at, now)}", THEME["muted"])
+        pace = pace_pct(window, now) if self.w.cfg.get("pace_marker", True) else None
+        if pace is not None and window.used_pct is not None:
+            diff = window.used_pct - pace
+            how = ("right on pace" if abs(diff) < 1 else
+                   f"{diff:.0f} points over pace" if diff > 0 else f"{-diff:.0f} points under pace")
+            line(f"White tick = even pace: {pace:.0f}% by now. You're {how}.",
+                 THEME["warn"] if diff >= 1 else THEME["muted"])
         if proj:
             src = {"recent": "last hour", "average": "since window start"}.get(proj.source, "")
             line(proj.summary(now) + (f"  ({proj.rate:.1f}%/h, {src})" if proj.rate and src else ""),
@@ -152,6 +174,8 @@ class RowTooltip:
             c.create_line(0, H * 0.5, W, H * 0.5, fill=THEME["track"], dash=(2, 3))
             nx = W * (now - t0) / (t1 - t0)
             c.create_line(nx, 0, nx, H, fill=THEME["track"])
+            if pace is not None:  # even pace: 0% at the window's start to 100% at its reset
+                c.create_line(0, H - 2, W, 2, fill=THEME["pace"], dash=(1, 4))
             pts = period + ([(now, window.used_pct, window.resets_at)] if window.used_pct is not None else [])
             draw_series(c, pts, 0, W, 2, H - 2, t0, t1, THEME["ok"] if not (proj and proj.at_risk) else THEME["warn"])
             if proj and proj.rate > 0 and window.used_pct is not None:
@@ -163,14 +187,18 @@ class RowTooltip:
             if not period:
                 c.create_text(W / 2, H / 2, text="history builds up as the widget runs", fill=THEME["muted"],
                               font=(FONT, fsize(7)))
+        if window.used_pct is not None and not window.detail:
+            src = f"{provider.name} reports a percentage only, no counts."
+            if provider.usage_url:
+                src += f" Double-click {provider.name} to compare with its usage page."
+            line(src, THEME["muted"], 7)
         self._place(top, x, y)
 
     def _place(self, top: tk.Toplevel, x: int, y: int) -> None:
         top.update_idletasks()
-        sw, sh = top.winfo_screenwidth(), top.winfo_screenheight()
         tw, th = top.winfo_reqwidth(), top.winfo_reqheight()
-        px = x - tw - 16 if x + tw + 16 > sw else x + 16
-        top.geometry(f"+{max(0, px)}+{max(0, min(y + 12, sh - th - 40))}")
+        px, py = screen.near_pointer(screen.work_area(top, x, y), x, y, tw, th)  # same monitor as the pointer
+        top.geometry(f"+{px}+{py}")
 
     def _money_body(self, box, line, provider, window: UsageWindow, now: float) -> None:
         """Spend/balance rows: the amount, the soft budget if any, the outlook, and two weeks of daily spend."""
@@ -236,7 +264,7 @@ class HistoryWindow:
         self.note.pack(anchor="w")
         self.draw(7)
         top.update_idletasks()
-        top.geometry(f"+{max(0, widget.root.winfo_x() - top.winfo_reqwidth() - 12)}+{widget.root.winfo_y()}")
+        place_beside_widget(top, widget)
 
     def draw(self, days: int) -> None:
         for d, b in self.range_btns.items():
@@ -302,7 +330,7 @@ class SpendHistoryWindow:
         self.note.pack(anchor="w")
         self.draw(30)
         top.update_idletasks()
-        top.geometry(f"+{max(0, widget.root.winfo_x() - top.winfo_reqwidth() - 12)}+{widget.root.winfo_y()}")
+        place_beside_widget(top, widget)
 
     def rows(self, since: float) -> list[tuple[str, str, str, list, Optional[float]]]:
         """(name, currency, kind, samples, live month-to-date) for what this window covers. Spend providers report

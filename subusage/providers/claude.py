@@ -12,6 +12,19 @@ from ..core import (IS_MAC, AuthExpired, Field, HttpError, NotConfigured, Provid
                     fnum, http_json, parse_time, read_json_file, run_cmd, title_case)
 
 
+def extra_detail(extra: dict) -> str:
+    """Extra usage (usage credits) as the vendor shows it, e.g. "$12.50 of $50.00". The endpoint reports
+    amounts in minor units (cents for USD)."""
+    used, limit = fnum(extra.get("used_credits")), fnum(extra.get("monthly_limit"))
+    if used is None:
+        return ""
+    cur = str(extra.get("currency") or "USD").upper()
+
+    def money(v: float) -> str:
+        return f"${v / 100:,.2f}" if cur == "USD" else f"{v / 100:,.2f} {cur}"
+    return f"{money(used)} of {money(limit)}" if limit else f"{money(used)} used"
+
+
 class ClaudeProvider(Provider):
     type = "claude"
     default_name = "Claude"
@@ -93,7 +106,7 @@ class ClaudeProvider(Provider):
             if util is None and used is not None and limit:
                 util = used / limit * 100
             if util is not None:
-                snap.windows.append(UsageWindow("Extra usage (mo)", min(100.0, util)))
+                snap.windows.append(UsageWindow("Extra usage (mo)", min(100.0, util), detail=extra_detail(extra)))
         if not snap.windows:
             raise ProviderError("Usage endpoint returned no windows")
         return snap

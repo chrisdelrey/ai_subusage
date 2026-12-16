@@ -259,7 +259,11 @@ def notes_dialog(parent, title: str, text: str, footer: str = "") -> tk.Toplevel
     button(bar, "Close", top.destroy, primary=True).pack(side="right")
     top.bind("<Escape>", lambda _e: top.destroy())
     top.update_idletasks()
-    top.geometry(f"+{max(0, parent.winfo_rootx() - 40)}+{max(0, parent.winfo_rooty() + 20)}")
+    from . import screen
+    px, py = parent.winfo_rootx() - 40, parent.winfo_rooty() + 20
+    x, y = screen.fit(screen.work_area(top, parent.winfo_rootx(), parent.winfo_rooty()), px, py,
+                      top.winfo_reqwidth(), top.winfo_reqheight())
+    top.geometry(f"+{x}+{y}")
     return top
 
 
@@ -378,7 +382,10 @@ class SettingsDialog:
     def _position(self) -> None:
         top, widget = self.top, self.w
         top.update_idletasks()
-        sw, sh = top.winfo_screenwidth(), top.winfo_screenheight()
+        from . import screen
+        wx, wy = widget.root.winfo_x(), widget.root.winfo_y()
+        area = screen.work_area(top, wx, wy)  # the widget's monitor, not always the primary one
+        sw, sh = area[2] - area[0], area[3] - area[1]
         geo = str(self.cfg.get("settings_geometry") or "")
         try:
             size, _, _ = geo.partition("+")
@@ -386,9 +393,8 @@ class SettingsDialog:
         except ValueError:
             tw, th = 960, 680
         tw, th = min(max(760, tw), sw - 40), min(max(480, th), sh - 80)
-        wx, wy = widget.root.winfo_x(), widget.root.winfo_y()
-        x = wx - tw - 12 if wx - tw - 12 > 0 else min(wx + widget.width + 12, sw - tw)
-        top.geometry(f"{tw}x{th}+{max(0, x)}+{max(0, min(wy, sh - th - 60))}")
+        x, y = screen.beside(area, wx, wy, widget.width, tw, th)
+        top.geometry(f"{tw}x{th}+{x}+{y}")
         top.focus_force()
 
     def alive(self) -> bool:
@@ -479,6 +485,10 @@ class SettingsDialog:
         self.v_view = choice(r, VIEWS, view_of(self.cfg))
         r = self._form_row(f, "Sort")
         self.v_sort = choice(r, SORTS, self.cfg.get("sort", "manual"))
+        r = self._form_row(f, "Pace marker", "The white tick on a bar is where you'd be if you spread the limit "
+                           "evenly until it resets. Past the tick, you're using it faster than that. Hover a bar for "
+                           "the exact figures.")
+        self.v_pace = toggle(r, "Show the pace marker on bars", self.cfg.get("pace_marker", True))
         r = self._form_row(f, "Window")
         self.v_top = toggle(r, "Always on top", self.cfg.get("always_on_top", True))
         r = self._form_row(f, "Providers")
@@ -1052,6 +1062,7 @@ class SettingsDialog:
         cfg["width"] = int(num(self.v_width, 300, 220, 700))
         cfg["opacity"] = round(num(self.v_opacity, 95, 30, 100) / 100, 2)
         cfg["always_on_top"] = bool(self.v_top.get())
+        cfg["pace_marker"] = bool(self.v_pace.get())
         cfg["view"] = self.v_view.get()
         cfg["sort"] = self.v_sort.get()
         cfg["expired_display"] = self.v_expired.get()
