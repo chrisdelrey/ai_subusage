@@ -3,6 +3,9 @@
 Every release has notes here; the release workflow publishes them, and the widget shows them before
 you update ("What's new") and once after it restarts.
 
+## 2.7.2
+- **Windows app: Update now works.** It downloads the new release's installer and runs it; the installer upgrades SubUsage in place and starts the new version. Before, it failed with "unrecognized arguments: -m pip install…". If you're on 2.7.0 or 2.7.1 of the Windows app, download this one installer by hand from the releases page; after that, updates are one click.
+
 ## 2.7.1
 - **Windows app:** a per-user `.msi` installer and a portable `.exe` are attached to each release, so Windows users don't need Python. Updating from the app opens the releases page. The builds aren't code-signed yet, so SmartScreen may ask you to confirm.
 - **Multiple accounts per provider:** add the same provider more than once, give each a distinct name and its own login file, key or browser session, and each gets its own row and history. Thanks to ye-may for this, SubUsage's first outside contribution.

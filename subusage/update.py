@@ -95,7 +95,7 @@ def is_frozen() -> bool:
 
 
 def install_kind(root: Optional[Path] = None) -> str:
-    if root is None and is_frozen():
+    if is_frozen():  # whatever root is: a packaged app has no .git or subusage.pyw, and pip can't update it
         return "app"
     root = root or install_root()
     if (root / ".git").exists():
@@ -141,6 +141,7 @@ class UpdateInfo:
     url: str            # page to show the user
     notes: str = ""
     checked_at: float = 0.0
+    msi_url: str = ""   # the release's Windows installer, if it has one
 
     @property
     def available(self) -> bool:
@@ -164,8 +165,11 @@ def _check_latest(timeout: float) -> UpdateInfo:
         r = http_json(f"{API}/releases/latest", timeout=timeout)
         tag = str(r.get("tag_name") or "")
         if tag:
+            msi = next((str(a.get("browser_download_url") or "") for a in r.get("assets") or []
+                        if isinstance(a, dict) and str(a.get("name") or "").lower().endswith(".msi")), "")
             return UpdateInfo(__version__, tag.lstrip("vV"), tag, r.get("zipball_url") or f"{API}/zipball/{tag}",
-                              r.get("html_url") or f"{REPO_URL}/releases", str(r.get("body") or "")[:4000], now)
+                              r.get("html_url") or f"{REPO_URL}/releases", str(r.get("body") or "")[:4000], now,
+                              msi)
     except HttpError as e:
         if e.status != 404:
             raise
@@ -249,14 +253,31 @@ def _apply_source(info: UpdateInfo, root: Path, data: Optional[bytes] = None) ->
     return f"Installed {info.latest}"
 
 
+def _apply_app(info: UpdateInfo) -> str:
+    """The Windows app: download the release's .msi and start it. The installer upgrades in place and
+    starts the new version; the caller should quit (not restart) so the files aren't in use."""
+    if not info.msi_url:
+        import webbrowser
+        webbrowser.open(info.url if info.ref != "main" else f"{REPO_URL}/releases/latest")
+        raise ProviderError("this release has no Windows installer yet; the releases page just opened")
+    data = _download(info.msi_url, timeout=300)
+    if len(data) < 1_000_000:
+        raise ProviderError("the installer download looks incomplete; try again")
+    path = Path(tempfile.gettempdir()) / f"SubUsage-{info.latest}.msi"
+    path.write_bytes(data)
+    try:
+        subprocess.Popen(["msiexec", "/i", str(path)], creationflags=NO_WINDOW)
+    except OSError as e:
+        raise ProviderError(f"Couldn't start the installer: {e}") from None
+    return f"Started the {info.latest} installer"
+
+
 def apply(info: UpdateInfo) -> str:
     root = install_root()
     kind = install_kind(root)
     log(f"update: applying {info.ref} via {kind}")
     if kind == "app":
-        import webbrowser
-        webbrowser.open(f"{REPO_URL}/releases/latest")
-        raise ProviderError("this is the installed app; download the new installer from the page that just opened")
+        return _apply_app(info)
     if kind == "git":
         msg = _apply_git(root)
     elif kind == "pip":

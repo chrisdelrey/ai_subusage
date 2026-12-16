@@ -121,6 +121,34 @@ class ApplyTests(HomeTestCase):
         self.assertEqual(update.install_kind(root), "git")
         self.assertEqual(update.install_kind(self.home / "site-packages"), "pip")
 
+    def test_windows_app_updates_with_the_msi(self):
+        # Regression: apply() passed a root, so install_kind() missed the frozen check and ran
+        # "SubUsage.exe -m pip install ...", which the app rejected as unknown arguments.
+        root = self.source_install()
+        with mock.patch.object(update.sys, "frozen", True, create=True):
+            self.assertEqual(update.install_kind(root), "app")
+            self.assertEqual(update.install_kind(), "app")
+            http = FakeHTTP({"/releases/latest": {"tag_name": "v99.0.0", "html_url": "https://x/rel", "assets": [
+                {"name": "SubUsage-99.0.0-portable.exe", "browser_download_url": "https://dl/x.exe"},
+                {"name": "SubUsage-99.0.0.msi", "browser_download_url": "https://dl/SubUsage-99.0.0.msi"}]}})
+            with mock.patch.object(update, "http_json", http):
+                info = update._check_latest(5)
+            self.assertEqual(info.msi_url, "https://dl/SubUsage-99.0.0.msi")
+            with mock.patch.object(update, "_download", return_value=b"x" * 2_000_000) as dl, \
+                    mock.patch.object(update.subprocess, "Popen") as popen, \
+                    mock.patch.object(update.tempfile, "gettempdir", return_value=str(self.home)), \
+                    mock.patch.object(update, "_apply_pip") as pip:
+                msg = update.apply(info)
+            pip.assert_not_called()
+            dl.assert_called_once()
+            self.assertEqual(popen.call_args[0][0][:2], ["msiexec", "/i"])
+            self.assertTrue((self.home / "SubUsage-99.0.0.msi").exists())
+            self.assertIn("installer", msg)
+            info.msi_url = ""
+            with mock.patch("webbrowser.open") as wb, self.assertRaises(ProviderError):
+                update.apply(info)
+            wb.assert_called_once()
+
     def test_source_zip(self):
         root = self.source_install()
         info = update.UpdateInfo("1.0.0", "9.9.9", "v9.9.9", "https://zip", "https://page")
