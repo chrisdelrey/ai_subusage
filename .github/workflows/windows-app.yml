@@ -3,6 +3,8 @@ name: windows-app
 # Builds the Windows app: a portable SubUsage.exe (single file) and a per-user SubUsage-X.Y.Z.msi installer.
 # Runs on demand (Actions → windows-app → Run workflow), on pushes that touch packaging, and on version tags,
 # where both files are also attached to the GitHub Release that release.yml creates.
+# On tags and manual runs, SubUsage.exe, the portable .exe and the .msi are code-signed with Azure Artifact
+# Signing once its secrets and variables are set (see packaging/windows/SIGNING.md); without them it builds unsigned.
 on:
   workflow_dispatch:
   push:
@@ -18,6 +20,9 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Sign only release builds (tags) and manual runs, and only once signing is configured.
+      SIGN: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && secrets.AZURE_CLIENT_SECRET != '' && vars.AZURE_SIGNING_ACCOUNT != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -51,6 +56,36 @@ jobs:
           $p.Refresh()
           if ($p.MainWindowTitle -match "exception|error") { Write-Error "SubUsage.exe crashed: $($p.MainWindowTitle)"; exit 1 }
           Stop-Process -Id $p.Id -Force
+      - name: Sign SubUsage.exe (installed app)
+        if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERT_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist\SubUsage
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Sign SubUsage.exe (portable)
+        if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERT_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist-onefile
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
       - name: MSI (WiX)
         shell: bash
         run: |
@@ -61,6 +96,31 @@ jobs:
           [ "$size" -gt 5000000 ] || { echo "MSI is only $size bytes: the app files weren't included"; exit 1; }
           cp dist-onefile/SubUsage.exe out/SubUsage-${{ steps.v.outputs.version }}-portable.exe
           ls -l out
+      - name: Sign the MSI
+        if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERT_PROFILE }}
+          files-folder: ${{ github.workspace }}\out
+          files-folder-filter: msi
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Check signatures
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          $files = @("dist\SubUsage\SubUsage.exe") + (Get-ChildItem out\*.msi, out\*.exe).FullName
+          foreach ($f in $files) {
+            $s = Get-AuthenticodeSignature $f
+            Write-Host "$f : $($s.Status) $($s.SignerCertificate.Subject)"
+            if ($s.Status -ne "Valid") { Write-Error "$f is not validly signed"; exit 1 }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: SubUsage-${{ steps.v.outputs.version }}-windows
