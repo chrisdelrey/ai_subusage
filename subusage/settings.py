@@ -9,7 +9,7 @@ import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 from typing import Any, Optional
 
 from . import APP
@@ -1014,7 +1014,13 @@ class SettingsDialog:
 
     def add_provider(self, ptype: str) -> None:
         cls = PROVIDERS[ptype]
-        row = self._provider_row({"type": ptype, "enabled": True, "name": cls.default_name,
+        names = {self._row_cfg(r).get("name") or r["cls"].default_name
+                 for r in self.rows if r["cls"].type == ptype}
+        name, suffix = cls.default_name, 2
+        while name in names:
+            name = f"{cls.default_name} {suffix}"
+            suffix += 1
+        row = self._provider_row({"type": ptype, "enabled": True, "name": name,
                                   "poll_seconds": cls.default_poll}, expanded=True)
         row["live"].configure(text="new: fill in and Save", fg=THEME["warn"])
         self._refresh_picker()
@@ -1029,8 +1035,18 @@ class SettingsDialog:
                 return default
         from .core import log, set_startup
         cfg = self.cfg
-        # Saved in the order shown: grouped by vendor, so the widget lists them the same way.
-        cfg["providers"] = [self._row_cfg(r) for g in self.groups.values() for r in g["rows"]]
+        # Names distinguish instances in history and live status.
+        providers = [self._row_cfg(r) for g in self.groups.values() for r in g["rows"]]
+        seen = set()
+        for pc in providers:
+            key = (pc["type"], pc.get("name") or PROVIDERS[pc["type"]].default_name)
+            if key in seen:
+                messagebox.showerror("Duplicate provider name",
+                                     f"Give each {key[0]} account a different name: {key[1]}",
+                                     parent=self.top)
+                return
+            seen.add(key)
+        cfg["providers"] = providers
         cfg["warn_pct"] = num(self.v_warn, 70, 1, 100)
         cfg["crit_pct"] = num(self.v_crit, 90, 1, 100)
         cfg["width"] = int(num(self.v_width, 300, 220, 700))
@@ -1106,7 +1122,6 @@ class SettingsDialog:
         box = self.pick_scroll.inner
         for c in box.winfo_children():
             c.destroy()
-        added = {r["cls"].type for r in self.rows}
         hits = self._pick_matches()
         self._pick_hits = hits
         by_vendor: dict[str, list[type[Provider]]] = {}
@@ -1115,7 +1130,7 @@ class SettingsDialog:
         for vendor in sorted(by_vendor, key=lambda v: (v in ("You", "Other"), v.lower())):
             lbl(box, vendor.upper(), THEME["muted"], 8, True).pack(anchor="w", pady=(8, 4))
             for cls in sorted(by_vendor[vendor], key=lambda c: (c.auth == "api", c.default_name.lower())):
-                self._picker_item(box, cls, cls.type in added)
+                self._picker_item(box, cls)
         cat = [c for c in CATALOG if matches(self.pick_query, *c)] if self.pick_kind in ("all", "sub") else []
         if cat:
             lbl(box, "NOT BUILT IN YET: USE A CUSTOM PROVIDER OR CONTRIBUTE ONE", THEME["muted"], 8, True).pack(
@@ -1136,9 +1151,8 @@ class SettingsDialog:
             self._refresh_picker()
 
     def _pick_enter(self) -> None:
-        """Enter adds the only match (if it isn't added yet)."""
-        added = {r["cls"].type for r in self.rows}
-        hits = [c for c in getattr(self, "_pick_hits", []) if c.type not in added or c.multi]
+        """Enter adds the only matching provider."""
+        hits = getattr(self, "_pick_hits", [])
         if self.pick_query and len(hits) == 1:
             self.add_provider(hits[0].type)
 
@@ -1163,7 +1177,7 @@ class SettingsDialog:
         self.filter_note.configure(text=f"{shown} of {len(self.rows)}" if q else "")
         self.scroll.canvas.yview_moveto(0)
 
-    def _picker_item(self, box, cls: type[Provider], is_added: bool) -> None:
+    def _picker_item(self, box, cls: type[Provider]) -> None:
         P = THEME["panel"]
         r = tk.Frame(box, bg=P, padx=10, pady=6)
         r.pack(fill="x", pady=(0, 4))
@@ -1176,14 +1190,7 @@ class SettingsDialog:
         tag = KIND_TAG.get(cls.auth, "")
         lbl(top, f"  {tag}", THEME["primary_hover"] if cls.auth == "api" else THEME["muted"], 8).pack(side="left")
         lbl(top, f"  ·  {cls.plans}", THEME["muted"], 8).pack(side="left")
-        if is_added and not cls.multi:
-            def rm(t=cls.type):
-                for row in [x for x in self.rows if x["cls"].type == t]:
-                    self._remove(row)
-            button(top, "Remove", rm, subtle=True, small=True).pack(side="right")
-            lbl(top, "✓ Added  ", THEME["ok"], 8).pack(side="right")
-        else:
-            button(top, "Add", lambda t=cls.type: self.add_provider(t), small=True).pack(side="right")
+        button(top, "Add", lambda t=cls.type: self.add_provider(t), small=True).pack(side="right")
         if getattr(cls, "key_url", ""):
             button(top, "Get key ↗", lambda u=cls.key_url: webbrowser.open(u), subtle=True,
                    small=True).pack(side="right", padx=(0, 6))

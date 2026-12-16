@@ -204,6 +204,12 @@ Each subscription's row in Settings has:
 
 **Save** applies changes immediately. Everything lives in a JSON config file you can also edit by hand:
 
+To track multiple accounts with the same provider, add it once per account in **Add providers**.
+Give each row a distinct name and configure its own login file, key, or browser session. For Claude
+Code and Codex, each account needs a separate CLI login file; select it with **Browse…**. A blank
+login file uses the default login, so two blank rows will show the same account. Some providers only
+expose the currently signed-in app account and cannot select another login independently.
+
 | OS | Config file |
 |---|---|
 | Windows | `%APPDATA%\SubUsageWidget\config.json` |

@@ -503,7 +503,6 @@ class Provider:
     usage_url = ""                # opened on double-click
     accent = "#5aa9e6"            # dot color
     platforms = ("win", "mac", "linux")
-    multi = False                 # allow adding more than one instance
 
     # --- polling
     min_poll = 60

@@ -78,6 +78,46 @@ class UiSmokeTests(HomeTestCase):
         finally:
             w.quit()
 
+    def test_multiple_accounts_keep_separate_settings_and_history(self):
+        from unittest.mock import patch
+        from subusage import core, history
+        from subusage.core import Snapshot, UsageWindow
+        from subusage.ui import Widget
+        cfg = core.load_config()
+        w = Widget([], cfg)
+        try:
+            w.open_settings(picker=True)
+            d = w._settings
+            d.pick_query = "claude pro max"
+            d._refresh_picker()
+            d._pick_enter()
+            rows = [r for r in d.rows if r["cls"].type == "claude"]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[1]["name"].get(), "Claude 2")
+            d._toggle_row(rows[0], True)
+            d._set(rows[0], "credentials_path", "/first/login.json")
+            d._set(rows[1], "credentials_path", "/second/login.json")
+            rows[1]["name"].delete(0, "end")
+            rows[1]["name"].insert(0, "Claude")
+            with patch("subusage.settings.messagebox.showerror") as error:
+                d.save()
+                error.assert_called_once()
+            self.assertTrue(d.alive())
+            rows[1]["name"].delete(0, "end")
+            rows[1]["name"].insert(0, "Claude 2")
+            d.save()
+            accounts = [p for p in core.load_config()["providers"] if p["type"] == "claude"]
+            self.assertEqual([(p["name"], p["credentials_path"]) for p in accounts],
+                             [("Claude", "/first/login.json"), ("Claude 2", "/second/login.json")])
+            for p, used in zip(accounts, (20, 80)):
+                history.record(history.provider_key(p["type"], p["name"]),
+                               Snapshot(windows=[UsageWindow("Weekly", used)]))
+            for p, used in zip(accounts, (20, 80)):
+                samples = history.series(history.provider_key(p["type"], p["name"]), "Weekly", 0)
+                self.assertEqual(samples[-1][1], used)
+        finally:
+            w.quit()
+
     def test_views_and_update_footer(self):
         from subusage import update
         from subusage.providers.command import demo_providers
